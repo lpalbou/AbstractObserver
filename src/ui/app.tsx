@@ -39,6 +39,8 @@ import {
   ToolCallWordsList,
   ToolResultWordsView,
   groupToolCalls,
+  normalizeToolCatalog,
+  type ToolCatalogItem,
 } from "@abstractframework/ui-kit";
 import { kit_tool_call, kit_tool_calls } from "./tool_call_words";
 import { AppAssistantDrawer } from "./app_assistant";
@@ -599,6 +601,9 @@ export function App(): React.ReactElement {
   const rate_limit_backoff_ref = useRef(0);
   const [bundles_reloading, set_bundles_reloading] = useState(false);
   const [discovered_tool_specs, set_discovered_tool_specs] = useState<any[]>([]);
+  /** The same answer as the kit's tool catalog (`normalizeToolCatalog`): the automation Edit form's
+   * "Choose per tool". null while not read, or when the gateway could not list its tools. */
+  const [discovered_tool_catalog, set_discovered_tool_catalog] = useState<ToolCatalogItem[] | null>(null);
   const [discovered_providers, set_discovered_providers] = useState<any[]>([]);
   const [discovered_models_by_provider, set_discovered_models_by_provider] = useState<Record<string, { models: string[]; error?: string }>>({});
 
@@ -1590,8 +1595,15 @@ export function App(): React.ReactElement {
     if (tools_res.status === "fulfilled") {
       const items = Array.isArray(tools_res.value?.items) ? tools_res.value.items : [];
       set_discovered_tool_specs(items);
+      try {
+        set_discovered_tool_catalog(normalizeToolCatalog(tools_res.value));
+      } catch (e) {
+        set_discovered_tool_catalog(null);
+        push_log({ ts: now_iso(), kind: "error", title: "Tool catalog unreadable", preview: clamp_preview(String((e as Error)?.message || e)) });
+      }
     } else {
       set_discovered_tool_specs([]);
+      set_discovered_tool_catalog(null);
       push_log({ ts: now_iso(), kind: "error", title: "Discovery tools failed", preview: clamp_preview(String(tools_res.reason || "")) });
     }
 
@@ -1817,6 +1829,7 @@ export function App(): React.ReactElement {
     set_board_entities(null);
     set_board_entities_total(0);
     set_discovered_tool_specs([]);
+    set_discovered_tool_catalog(null);
     set_discovered_providers([]);
     set_discovered_models_by_provider({});
 
@@ -4961,6 +4974,7 @@ export function App(): React.ReactElement {
     on_new: () => open_launch("automate"),
     on_show_archived: (show) => automations_ctl.set_show_archived(show),
     on_show_paused: (show) => automations_ctl.set_show_paused(show),
+    on_show_failed: (show) => automations_ctl.set_show_failed(show),
   };
 
   return (
@@ -5704,7 +5718,7 @@ export function App(): React.ReactElement {
         {page === "automations" ? (
           <AutomationsPage
             workflowPickerOptions={{ interfaceId: null, defaultInterface: CODE_AGENT_INTERFACE, workflows: executable_workflows, entryDetail: flow_entry_detail, request: (path, init) => gateway.get_gateway_json(path, init.signal) }}
-            availableTools={available_tool_names}
+            {...(discovered_tool_catalog ? { toolCatalog: discovered_tool_catalog } : {})}
             ctl={automations_ctl}
             gateway={gateway}
             active={page === "automations" && gateway_connected}

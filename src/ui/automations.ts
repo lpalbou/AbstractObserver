@@ -22,6 +22,11 @@
 import {
   attentionLabel,
   automationControls,
+  automationGroups,
+  automationRefreshMs,
+  readAutomationGroupOpen,
+  writeAutomationGroupOpen,
+  type AutomationGroups,
   currentOccurrenceLabel,
   buildCreateRequest,
   isEventTrigger,
@@ -720,6 +725,7 @@ export type AutomationRowView = {
   current: string | null;
   state: AutomationStatus;
   last: string;
+  /** "#7 completed"; "" while that last run is the run in progress (`current` says it). */
   last_status: string;
   attention: string | null;
   legacy: boolean;
@@ -752,7 +758,8 @@ export function automation_row_view(
     current: currentOccurrenceLabel(s),
     state: s.status,
     last: last ? last.excerpt : "",
-    last_status: last ? `${last_at ? `last: ${last_at} · ` : ""}#${last.index} ${last.status}${attempts}` : "no runs yet",
+    // The run in progress is said once, by `current` ("Run #61 running"): no "#61 running" beside it.
+    last_status: last && s.current_occurrence && s.current_occurrence.index === last.index ? "" : last ? `${last_at ? `last: ${last_at} · ` : ""}#${last.index} ${last.status}${attempts}` : "no runs yet",
     attention: needs ? attentionLabel(s) : null,
     legacy,
   };
@@ -915,10 +922,14 @@ export type AutomationsState = {
   status_filter: AutomationStatus | "";
   /** Archived automations are hidden unless asked for (or filtered on). */
   show_archived: boolean;
-  /** ADR 0048: the Paused section is folded until opened. */
+  /** ADR 0048: the Paused group is folded until opened (remembered: `readAutomationGroupOpen`, app "observer"). */
   show_paused: boolean;
   /** The gateway's `paused_automations_count` of the newest list (null when it serves none). */
   paused_count: number | null;
+  /** Spec A ("hide failed"): the Failed group is open until folded (remembered like Paused). */
+  show_failed: boolean;
+  /** The gateway's `failed_automations_count` of the newest list (null when it serves none). */
+  failed_count: number | null;
   selected_id: string;
   detail: AutomationDetailState | null;
   trigger_sources: TriggerSourceEntry[];
@@ -948,6 +959,8 @@ export const INITIAL_AUTOMATIONS_STATE: AutomationsState = {
   show_archived: false,
   show_paused: false,
   paused_count: null,
+  show_failed: true,
+  failed_count: null,
   selected_id: "",
   detail: null,
   trigger_sources: [],
@@ -1032,18 +1045,22 @@ export function visible_automations(state: Pick<AutomationsState, "items" | "sta
   return state.items.filter((s) => s.status !== "archived");
 }
 
+/** The app key of the list's remembered folds (`readAutomationGroupOpen` / `writeAutomationGroupOpen`). */
+export const AUTOMATION_GROUPS_APP = "observer";
+
 /**
- * ADR 0048: the rows in the gateway's order, split by the `section` it serves: the active ones,
- * then the paused ones (drawn folded under "Paused"). Nothing is sorted or decided here. A status
- * filter, or a gateway that serves no `section` (0.19.0 and earlier), draws every row as today.
+ * Spec A / ADR 0048: the shown rows in the gateway's order, in the kit's groups (`automationGroups`):
+ * the main list, then "Failed · N" and "Paused · N", counted with the gateway's figures. An explicit
+ * status filter draws every row it returned as one list (null: no folds).
  */
-export function automation_sections(
-  state: Pick<AutomationsState, "items" | "status_filter" | "show_archived">,
-): { main: AutomationSummary[]; paused: AutomationSummary[] } {
-  const rows = visible_automations(state);
-  const section = (s: AutomationSummary): unknown => (s as AutomationSummary & { section?: unknown }).section;
-  if (state.status_filter || !rows.some((s) => typeof section(s) === "string")) return { main: rows, paused: [] };
-  return { main: rows.filter((s) => section(s) !== "paused"), paused: rows.filter((s) => section(s) === "paused") };
+export function automation_groups(
+  state: Pick<AutomationsState, "items" | "status_filter" | "show_archived" | "failed_count" | "paused_count">,
+): AutomationGroups | null {
+  if (state.status_filter) return null;
+  return automationGroups(visible_automations(state), {
+    ...(state.failed_count !== null ? { failed_automations_count: state.failed_count } : {}),
+    ...(state.paused_count !== null ? { paused_automations_count: state.paused_count } : {}),
+  });
 }
 
 export function archived_count(state: Pick<AutomationsState, "items">): number {
@@ -1063,6 +1080,57 @@ export function discussion_notice(index: number, r: DiscussResponse): string {
 
 /** Poll interval of the Automations page while visible. */
 export const AUTOMATIONS_POLL_MS = 30_000;
+/**
+ * The page's ONE refresh timer (spec C). It reads at once, then after each read (never while one is
+ * in flight) waits `automationRefreshMs(open summary, AUTOMATIONS_POLL_MS, visible)`: 3 s while the
+ * open automation has a `current_occurrence` and the page is visible, else 30 s. A tick re-reads the
+ * whole list when the last list read is `AUTOMATIONS_POLL_MS` old, else only the open automation.
+ * When the delay shortens (a running automation was just opened), the pending wait is cut to it.
+ * Returns the stop function.
+ */
+export function poll_automations(
+  ctl: Pick<AutomationsController, "refresh" | "refresh_open" | "subscribe" | "state">,
+  opts: { visible: () => boolean; now?: () => number },
+): () => void {
+  const now = opts.now ?? (() => Date.now());
+  const delay = () => automationRefreshMs(ctl.state.detail?.summary, AUTOMATIONS_POLL_MS, opts.visible());
+  let stopped = false;
+  let inflight = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let due = 0;
+  let listed_at = Number.NEGATIVE_INFINITY;
+  const arm = (ms: number) => {
+    if (timer !== undefined) clearTimeout(timer);
+    due = now() + ms;
+    timer = setTimeout(() => void tick(), ms);
+  };
+  const tick = async () => {
+    timer = undefined;
+    if (stopped || inflight) return;
+    inflight = true;
+    try {
+      if (now() - listed_at >= AUTOMATIONS_POLL_MS) {
+        listed_at = now();
+        await ctl.refresh();
+      } else {
+        await ctl.refresh_open();
+      }
+    } finally {
+      inflight = false;
+      if (!stopped) arm(delay());
+    }
+  };
+  const unsubscribe = ctl.subscribe(() => {
+    if (!stopped && !inflight && timer !== undefined && due > now() + delay()) arm(delay());
+  });
+  void tick();
+  return () => {
+    stopped = true;
+    if (timer !== undefined) clearTimeout(timer);
+    unsubscribe();
+  };
+}
+
 /** Page size for list and occurrences (the client polls FULL pages). */
 export const AUTOMATIONS_PAGE_LIMIT = 50;
 
@@ -1106,6 +1174,12 @@ export class AutomationsController {
     private readonly followups_ms: number[] = [1500, 4000],
   ) {
     this.client = with_served_summaries(client);
+    // The person's folds, as they left them (else the kit's defaults: Failed open, Paused folded).
+    this.state = {
+      ...this.state,
+      show_failed: readAutomationGroupOpen(AUTOMATION_GROUPS_APP, "failed"),
+      show_paused: readAutomationGroupOpen(AUTOMATION_GROUPS_APP, "paused"),
+    };
   }
 
   subscribe(fn: () => void): () => void {
@@ -1125,10 +1199,12 @@ export class AutomationsController {
     return (await this.list_all_counted()).items;
   }
 
-  /** Every page, plus the first page's `paused_automations_count` (ADR 0048; null when not served). */
-  async list_all_counted(): Promise<{ items: AutomationSummary[]; paused_count: number | null }> {
+  /** Every page, plus the first page's `paused_automations_count` / `failed_automations_count` (null when not served). */
+  async list_all_counted(): Promise<{ items: AutomationSummary[]; paused_count: number | null; failed_count: number | null }> {
     const out: AutomationSummary[] = [];
     let paused_count: number | null = null;
+    let failed_count: number | null = null;
+    const count = (n: unknown): number | null => (typeof n === "number" && Number.isFinite(n) && n >= 0 ? Math.floor(n) : null);
     let cursor: string | undefined = undefined;
     for (let guard = 0; guard < 200; guard += 1) {
       const page = await this.client.listAutomations({
@@ -1137,11 +1213,11 @@ export class AutomationsController {
         limit: AUTOMATIONS_PAGE_LIMIT,
       });
       if (!cursor) {
-        const n = (page as { paused_automations_count?: unknown }).paused_automations_count;
-        paused_count = typeof n === "number" && Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
+        paused_count = count(page.paused_automations_count);
+        failed_count = count(page.failed_automations_count);
       }
       out.push(...page.items);
-      if (!page.next_cursor) return { items: out, paused_count };
+      if (!page.next_cursor) return { items: out, paused_count, failed_count };
       cursor = page.next_cursor;
     }
     throw new Error("GET /api/gateway/automations kept returning next_cursor after 200 pages.");
@@ -1188,20 +1264,24 @@ export class AutomationsController {
     const seq = ++this.list_seq;
     this.set({ loading: true });
     try {
-      const { items, paused_count } = await this.list_all_counted();
+      const { items, paused_count, failed_count } = await this.list_all_counted();
       void this.load_email_status();
       void this.load_trigger_vocab();
       if (seq !== this.list_seq) return;
       const detail = this.state.detail;
-      const fresh = detail ? items.find((s) => s.automation_id === detail.automation_id) : undefined;
+      // The open automation's summary is the detail route's (it alone carries
+      // `current_occurrence.live`): it is re-read right after, never replaced by the list row.
+      // A legacy row has no detail route: its list row is its summary.
+      const legacy = detail && is_legacy_summary(detail.summary) ? items.find((s) => s.automation_id === detail.automation_id) : undefined;
       this.set({
+        ...(detail && legacy ? { detail: { ...detail, summary: legacy } } : {}),
         items,
         paused_count,
+        failed_count,
         loaded: true,
         loading: false,
         list_error: null,
         refreshed_at: Date.now(),
-        ...(detail && fresh ? { detail: { ...detail, summary: fresh } } : {}),
       });
       if (detail) await this.reload_occurrences(detail.automation_id);
     } catch (e) {
@@ -1243,7 +1323,8 @@ export class AutomationsController {
       this.set({
         detail: {
           automation_id: id,
-          summary: listed ?? detail.summary,
+          // The detail route's summary: it carries what the list does not (`current_occurrence.live`).
+          summary: detail.summary,
           definition: detail.definition,
           occurrences: merge_occurrences([], page.items),
           next_cursor: page.next_cursor,
@@ -1265,11 +1346,10 @@ export class AutomationsController {
     const [detail, page] = await Promise.all([this.client.getAutomation(id), this.client.listOccurrences(id, { limit: AUTOMATIONS_PAGE_LIMIT })]);
     const cur = this.state.detail;
     if (!cur || cur.automation_id !== id) return;
-    const listed = this.state.items.find((s) => s.automation_id === id);
     this.set({
       detail: {
         ...cur,
-        summary: listed ?? detail.summary,
+        summary: detail.summary,
         definition: detail.definition,
         occurrences: merge_occurrences(cur.occurrences, page.items),
         // Keep the older-page cursor once pages beyond the first are loaded.
@@ -1277,6 +1357,26 @@ export class AutomationsController {
       },
     });
     void this.load_occurrence_events(id);
+  }
+
+  private open_inflight: Promise<void> | null = null;
+
+  /**
+   * Spec C: re-read only the open automation (`GET /automations/{id}` and its newest runs), as the
+   * live refresh does every 3 s while it has a `current_occurrence`. A read still in flight is
+   * joined, never doubled. A failure shows as the list's read error, as a full refresh's would.
+   */
+  refresh_open(): Promise<void> {
+    if (this.open_inflight) return this.open_inflight;
+    const d = this.state.detail;
+    if (!d || is_legacy_summary(d.summary)) return Promise.resolve();
+    const run = this.reload_occurrences(d.automation_id)
+      .catch((e) => this.set({ list_error: to_api_error(e) }))
+      .finally(() => {
+        this.open_inflight = null;
+      });
+    this.open_inflight = run;
+    return run;
   }
 
   private events_inflight = new Set<string>();
@@ -1448,8 +1548,16 @@ export class AutomationsController {
     this.set({ show_archived: show });
   }
 
+  /** Open or fold the Paused group; the choice is remembered (app "observer"). */
   set_show_paused(show: boolean): void {
+    writeAutomationGroupOpen(AUTOMATION_GROUPS_APP, "paused", show);
     this.set({ show_paused: show });
+  }
+
+  /** Open or fold the Failed group (folding it is "hide failed"); the choice is remembered. */
+  set_show_failed(show: boolean): void {
+    writeAutomationGroupOpen(AUTOMATION_GROUPS_APP, "failed", show);
+    this.set({ show_failed: show });
   }
 
   ask_archive(id: string): void {

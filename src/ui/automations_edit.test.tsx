@@ -13,7 +13,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { createAutomationsClient, reviseChanges, reviseFormFrom, type AutomationsClient } from "@abstractframework/ui-kit";
+import { AUTOMATION_EDIT_WORDS, createAutomationsClient, reviseChanges, reviseFormFrom, type AutomationsClient } from "@abstractframework/ui-kit";
 
 // @ts-expect-error — plain ESM helper without type declarations
 import { loadFixture, startAutomationsStub } from "../../scripts/automations_stub_server.mjs";
@@ -44,6 +44,8 @@ const handlers: AutomationsHandlers = {
   on_refresh: () => {},
   on_new: () => {},
   on_show_archived: () => {},
+  on_show_paused: () => {},
+  on_show_failed: () => {},
 };
 
 function unescape(html: string): string {
@@ -83,19 +85,28 @@ describe("Edit edits, right now", () => {
     const d = ctl.state.detail!;
     expect(d.definition).toBeTruthy();
     const open = detail_html({ open: true, on_change: () => {} });
-    const form = /<form class="af-auto__revise"[^]*?<\/form>/.exec(open)?.[0] ?? "";
-    expect(form, "the Edit form is open").not.toBe("");
-    expect(form).toContain("Edit automation");
+    // The kit opens the form in its modal (a portal under a DOM; drawn in place when rendered on
+    // the server): the dialog is titled "Edit automation" and the form is labelled by that title.
+    const dialog = /<div class="af-modal af-edit-dialog"[^>]*role="dialog"[^]*?<\/form>/.exec(open)?.[0] ?? "";
+    expect(dialog, "the Edit dialog is open").not.toBe("");
+    const title = /<h2 class="af-modal__title" id="([^"]+)">([^<]*)<\/h2>/.exec(dialog);
+    expect(title?.[2]).toBe("Edit automation");
+    const form = /<form class="af-auto__revise"[^]*?<\/form>/.exec(dialog)?.[0] ?? "";
+    expect(form, "the Edit form is inside the dialog").not.toBe("");
+    expect(form).toContain(`data-presentation="dialog" aria-labelledby="${title?.[1]}"`);
     expect(form).toMatch(new RegExp(`name="title"[^>]*value="${d.summary.title}"`));
     const prompt = (d.definition!.target.input_data as { prompt: string }).prompt;
     expect(form).toMatch(new RegExp(`<textarea[^>]*name="prompt"[^>]*>${prompt}</textarea>`));
     const every = /^(\d+)([mhd])$/.exec((d.summary.trigger.config as { every: string }).every)!;
-    expect(form).toMatch(new RegExp(`name="every_amount"[^>]*value="${every[1]}"`));
-    expect(form).toContain(`name="tool_approval"`);
-    // Closed: no form, and the definition card is there instead.
+    expect(form).toMatch(new RegExp(`aria-label="Interval amount" value="${every[1]}"`));
+    // The tool choice shows the definition's `tool_approval` (the stub's: auto).
+    expect(d.definition!.policy.tool_approval).toBe("auto");
+    expect(form).toMatch(/data-action="tool-choice"[^]*?aria-checked="true"[^>]*data-value="auto"/);
+    // Closed: no form; the definition is one press away (the header's Details button, spec G: no fold).
     const closed = detail_html({ open: false, on_change: () => {} });
     expect(closed).not.toContain('class="af-auto__revise"');
-    expect(closed).toContain('class="af-auto__definition"');
+    expect(closed).toMatch(/<button[^>]*data-action="details"[^>]*aria-haspopup="dialog"/);
+    expect(closed.split("</header>")[0]).not.toContain("<details");
   });
 
   it("the panel is driven by the page: editOpen / onEditOpenChange come from the page's edit state", async () => {
@@ -159,11 +170,13 @@ describe("icons on every action", () => {
     const controls = /<div class="af-auto__controls"[^]*?<\/div>/.exec(open)?.[0] ?? "";
     const form = /<form class="af-auto__revise"[^]*?<\/form>/.exec(open)?.[0] ?? "";
     const rows = /<ul class="auto_rows">[^]*<\/ul>/.exec(list)?.[0] ?? "";
-    // Action buttons carry an icon; the "Active" state switches (role="switch") carry a track instead.
-    const actionsOnly = (bs: string[]) => bs.filter((b) => !/role="switch"/.test(b));
+    // Action buttons carry an icon; the state switches (role="switch") carry a track and the
+    // form's choices (role="radio", spec E) a check mark on the chosen one instead.
+    const actionsOnly = (bs: string[]) => bs.filter((b) => !/role="(switch|radio)"/.test(b));
     const all = actionsOnly([...buttons(rows, "data-action="), ...buttons(controls), ...buttons(form)]);
     expect(buttons(controls).length).toBeGreaterThanOrEqual(5);
-    expect(buttons(form).length).toBe(2);
+    // The form's two actions: Cancel and Save changes.
+    expect(actionsOnly(buttons(form)).map((b) => /data-action="([^"]+)"/.exec(b)?.[1])).toEqual(["edit-cancel", "edit-save"]);
     for (const b of all) expect(b, b).toMatch(/^<button\b[^>]*><svg\b/);
     // The page's own actions: Refresh and New automation are icons too.
     expect(list).toMatch(/data-action="refresh"[^>]*><svg\b/);
@@ -176,15 +189,15 @@ describe("icons on every action", () => {
     expect(list).not.toMatch(/>(active|paused)</);
   });
 
-  it("the files are one control: folder icon + 'Browse its files', the path only in its tooltip and under Details", async () => {
+  it("the files are one control: the header's Files chip (folder icon), no path in the person's view", async () => {
     await ctl.select(ID);
     const open = detail_html({ open: false, on_change: () => {} });
     const ws = buttons(open, 'data-action="open-workspace"')[0] ?? "";
-    expect(ws).toMatch(/^<button\b[^>]*><svg\b/);
-    expect(ws.replace(/<[^>]+>/g, "")).toBe("Browse its files");
-    expect(ws).toContain(`title="Browse the automation's folder\n${INBOX.workspace_root}"`);
-    // The whole path, wrapping at its separators, is under Details (UX review 2026-10-25 #4).
-    expect(open).toMatch(/data-def="workspace"><code class="af-auto__path-text">\/<wbr\/>/);
+    expect(ws).toMatch(/^<button\b[^>]*class="af-chip[^>]*><span class="af-chip__label"><svg\b/);
+    expect(ws.replace(/<[^>]+>/g, "")).toBe(AUTOMATION_EDIT_WORDS.header.files);
+    expect(ws.includes(`title="${AUTOMATION_EDIT_WORDS.header.files_title}"`) || ws.includes(`title="${AUTOMATION_EDIT_WORDS.header.files_title.replace(/'/g, "&#x27;")}"`)).toBe(true);
+    // The whole path is under Details (UX review 2026-10-25 #4), never in the header.
+    expect(open.split("</header>")[0]).not.toContain(INBOX.workspace_root);
   });
 });
 
@@ -203,15 +216,15 @@ describe("action feedback is brief, not left lying around", () => {
     expect(dismissed).toBe(0);
   });
 
-  it("the panel's disabled-control reasons are one compact visible line, and each disabled button's tooltip", async () => {
+  it("a disabled control says why in its tooltip and to assistive tech; no visible 'why' line (spec G)", async () => {
     await ctl.select(ID);
     const html = detail_html({ open: false, on_change: () => {} });
-    const reasons = /<p class="af-auto__reasons"><svg[^]*?<\/p>/.exec(html)?.[0] ?? "";
-    expect(reasons).toMatch(/<span id="[^"]+">[^<]+: [^<]+<\/span>/);
-    expect(html).not.toContain("af-auto__sr-only");
+    expect(html).not.toMatch(/<p class="af-auto__reasons">/);
+    // ONE Run now / Stop button: an active automation with nothing running has no "Nothing is running".
+    expect(html).not.toContain("Nothing is running");
     const controls = /<div class="af-auto__controls"[^]*?<\/div>/.exec(html)?.[0] ?? "";
-    const disabled = buttons(controls, 'disabled=""');
-    expect(disabled.length).toBeGreaterThan(0);
-    for (const b of disabled) expect(b).toMatch(/title="[^"]+"/);
+    const head = html.split("</header>")[0];
+    expect(buttons(head, 'data-action="run_now"').length + buttons(head, 'data-action="stop_current"').length).toBe(1);
+    for (const b of buttons(controls, 'disabled=""')) expect(b).toMatch(/title="[^"]+"/);
   });
 });

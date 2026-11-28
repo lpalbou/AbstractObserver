@@ -12,7 +12,7 @@
  */
 import React, { useCallback, useState } from "react";
 
-import { Icon } from "@abstractframework/ui-kit";
+import { AfFoldToggle } from "@abstractframework/ui-kit";
 
 /** localStorage key of one list panel's open/closed state. */
 export function list_open_key(id: string): string {
@@ -60,7 +60,7 @@ export function useListOpen(id: string): [boolean, () => void] {
   return [open, toggle];
 }
 
-/** The disclosure header button: chevron + the panel title (+ an optional count). */
+/** The disclosure header button: chevron + the panel title (+ an optional count) — the kit's one fold header (`AfFoldToggle`). */
 export function ListDisclosure(props: {
   open: boolean;
   on_toggle: () => void;
@@ -71,17 +71,15 @@ export function ListDisclosure(props: {
   className?: string;
 }): React.ReactElement {
   return (
-    <button
-      type="button"
+    <AfFoldToggle
       className={`list_disclosure${props.className ? ` ${props.className}` : ""}`}
-      aria-expanded={props.open}
-      aria-controls={props.controls}
-      onClick={props.on_toggle}
+      open={props.open}
+      controls={props.controls}
+      onToggle={props.on_toggle}
       title={props.open ? `Hide ${props.title.toLowerCase()}` : `Show ${props.title.toLowerCase()}`}
     >
-      <Icon name={props.open ? "chevronDown" : "chevronRight"} size={14} />
       <span className="pane_title">{props.title}</span>
       {props.count !== undefined ? <span className="pane_count">{props.count}</span> : null}
-    </button>
+    </AfFoldToggle>
   );
 }

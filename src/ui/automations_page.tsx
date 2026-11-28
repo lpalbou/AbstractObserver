@@ -12,18 +12,20 @@ import { LoadingState } from "./loading";
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import {
+  AutomationChat,
   WorkspaceBrowser,
-  openGatewayResource,
   renderAutomationText,
-  renderAutomationTurn,
   type AutomationPanelWithMarkdownProps,
   type GatewayFetch,
+  type RunContextReader,
 } from "@abstractframework/panel-chat";
 import {
+  AUTOMATION_EDIT_WORDS,
+  AfModal,
   AfSwitch,
-  AutomationPanel,
-  type AutomationTurn,
-  type GatewayResource,
+  AutomationGroupFold,
+  AutomationHeaderCard,
+  type OccurrenceRow,
   AutomationStateLabel as KitAutomationStateLabel,
   CONTROL_ICONS,
   CONTROL_LABELS,
@@ -33,34 +35,40 @@ import {
   type IconName,
   apiErrorText,
   type AutomationCommandType,
+  type AutomationModelPickerOptions,
   type AutomationWorkflowPickerOptions,
+  createGatewayModelTransport,
   type AutomationStatus,
   type AutomationSummary,
   type DiscussResponse,
+  type ToolCatalogItem,
   type WorkspaceRequest,
   randomId,
 } from "@abstractframework/ui-kit";
 
-import type { GatewayClient } from "../lib/gateway_client";
-import { AfterTheRunLoader, type RunAfter } from "./after_the_run";
+import { gateway_error, request_words, type GatewayClient, type RunWorkspace } from "../lib/gateway_client";
+import { RunSentLine, type RunAfter } from "./after_the_run";
 import { AutomationDiscussion, type OpenDiscussion } from "./automation_discussion";
+import { use_observer_voice, use_voice_prefs } from "./observer_voice";
 import {
+  AUTOMATION_WORKSPACES_TITLE,
   AutomationWorkspacesChooser,
-  AutomationWorkspacesLine,
   WorkspaceRevisions,
+  use_workspaces_summary,
+  workspaces_line,
   automation_workspace,
   save_automation_workspace,
 } from "./automation_workspaces";
 import { ListDisclosure, useListOpen } from "./list_disclosure";
 import {
-  AUTOMATIONS_POLL_MS,
   discuss_index,
   automation_row_controls,
   LAUNCH_AUTOMATE_HASH,
   archived_count,
   automation_row_view,
   discussion_notice,
-  automation_sections,
+  automation_groups,
+  poll_automations,
   visible_automations,
   is_legacy_summary,
   legacy_row_controls,
@@ -81,8 +89,10 @@ export type AutomationsHandlers = {
   on_refresh(): void;
   on_new(): void;
   on_show_archived(show: boolean): void;
-  /** Open or fold the Paused section (ADR 0048). */
-  on_show_paused?(show: boolean): void;
+  /** Open or fold the Paused group (ADR 0048). */
+  on_show_paused(show: boolean): void;
+  /** Open or fold the Failed group (spec A: folding it hides the failed automations). */
+  on_show_failed(show: boolean): void;
   /** Dismiss the list's feedback line / error (the page wires these to the controller). */
   on_dismiss_notice?(): void;
   on_dismiss_error?(): void;
@@ -233,7 +243,9 @@ function AutomationRow(props: { summary: AutomationSummary; state: AutomationsSt
     const order: LegacyAction[] = ["legacy_run_now", "open_run", "recreate"];
     actions = [
       <ActiveSwitch key="active" summary={s} busy={busy} ctl={c[toggle]} hint={LEGACY_ACTIVE_HINT} onChange={() => props.h.on_legacy_action(s, toggle)} />,
-      ...order.map((a) => btn(a, LEGACY_LABELS[a], c[a], () => props.h.on_legacy_action(s, a), undefined, LEGACY_ICONS[a])),
+      // "Recreate as automation" is an icon with its label as tooltip: with its text the row's one
+      // line of controls was wider than the list (458 px in a 418 px pane).
+      ...order.map((a) => btn(a, LEGACY_LABELS[a], c[a], () => props.h.on_legacy_action(s, a), undefined, LEGACY_ICONS[a], a === "recreate")),
     ];
   } else {
     const c = automation_row_controls(s, busy);
@@ -242,10 +254,15 @@ function AutomationRow(props: { summary: AutomationSummary; state: AutomationsSt
     // switch, sending automation.pause / automation.resume.
     const toggle: RowAction = s.status === "active" ? "pause" : "resume";
     const order: RowAction[] = ["run_now", "edit", "discuss", "archive"];
+    // A stopped automation the gateway can turn back on: Restart (automation.resume) in place of
+    // the dimmed Run now, so it is restarted without opening it (operator 2026-11-28).
+    const restart = s.status === "failed" && c.resume.enabled;
     actions = [
       <ActiveSwitch key="active" summary={s} busy={busy} ctl={c.active} hint={controlHint("active", s)} onChange={() => props.h.on_row_action(s, toggle)} />,
       ...order.map((a) =>
-        btn(a, ROW_LABELS[a], c[a], () => props.h.on_row_action(s, a), a === "archive" ? "danger auto_action_end" : undefined, ROW_ICONS[a], a === "archive", controlHint(ROW_CONTROL[a], s)),
+        a === "run_now" && restart
+          ? btn("restart", AUTOMATION_EDIT_WORDS.failed.restart, c.resume, () => props.h.on_row_action(s, "resume"), "primary", "refresh", false, AUTOMATION_EDIT_WORDS.failed.restart_hint)
+          : btn(a, ROW_LABELS[a], c[a], () => props.h.on_row_action(s, a), a === "archive" ? "danger auto_action_end" : undefined, ROW_ICONS[a], a === "archive", controlHint(ROW_CONTROL[a], s)),
       ),
     ];
   }
@@ -275,9 +292,11 @@ function AutomationRow(props: { summary: AutomationSummary; state: AutomationsSt
           <Fact icon="clock" field="next" label={v.listening ? "When it runs" : "Next run"}>
             {v.listening ? v.next_run : `next: ${v.next_run}`}
           </Fact>
-          <Fact icon="info" field="last-status" label="Last run">
-            {v.last_status}
-          </Fact>
+          {v.last_status ? (
+            <Fact icon="info" field="last-status" label="Last run">
+              {v.last_status}
+            </Fact>
+          ) : null}
         </span>
         {v.last ? (
           <span className="auto_row_excerpt" data-field="excerpt">
@@ -321,7 +340,14 @@ export function AutomationsListView(props: {
   const st = props.state;
   const open = props.list ? props.list.open : true;
   const shown = st.error ?? st.list_error;
-  const sections = automation_sections(st);
+  const groups = automation_groups(st);
+  const rows = (list: AutomationSummary[]) => (
+    <ul className="auto_rows">
+      {list.map((s) => (
+        <AutomationRow key={s.automation_id} summary={s} state={st} h={props.h} />
+      ))}
+    </ul>
+  );
   const err = shown ? apiErrorText(shown) : null;
   return (
     <section className={`pane auto_list${open ? "" : " list_collapsed"}`} aria-label="Automations">
@@ -417,29 +443,18 @@ export function AutomationsListView(props: {
             />
           </div>
         ) : null}
-        <ul className="auto_rows">
-          {sections.main.map((s) => (
-            <AutomationRow key={s.automation_id} summary={s} state={st} h={props.h} />
-          ))}
-        </ul>
-        {sections.paused.length ? (
-          <div className="auto_paused" data-open={st.show_paused ? "true" : "false"}>
-            <ListDisclosure
-              open={st.show_paused}
-              on_toggle={() => props.h.on_show_paused?.(!st.show_paused)}
-              controls="auto_paused_rows"
-              title="Paused"
-              count={st.paused_count ?? sections.paused.length}
-              className="auto_paused_toggle"
-            />
-            {st.show_paused ? (
-              <ul className="auto_rows" id="auto_paused_rows" aria-label="Paused automations">
-                {sections.paused.map((s) => (
-                  <AutomationRow key={s.automation_id} summary={s} state={st} h={props.h} />
-                ))}
-              </ul>
-            ) : null}
-          </div>
+        {/* Spec A: the main list, then the kit's folds "Failed · N" (open until folded) and
+            "Paused · N" (folded until opened); a status filter draws its rows as one list. */}
+        {rows(groups ? groups.active.rows : visible_automations(st))}
+        {groups ? (
+          <>
+            <AutomationGroupFold group="failed" count={groups.failed.count} open={st.show_failed} onToggle={props.h.on_show_failed}>
+              {rows(groups.failed.rows)}
+            </AutomationGroupFold>
+            <AutomationGroupFold group="paused" count={groups.paused.count} open={st.show_paused} onToggle={props.h.on_show_paused}>
+              {rows(groups.paused.rows)}
+            </AutomationGroupFold>
+          </>
         ) : null}
       </div>
     </section>
@@ -459,7 +474,39 @@ export type PanelHostHandlers = {
   on_open_session(session: DiscussResponse, notice: string, index: number): void;
   /** `GET /runs/{id}/after` (framework ADR-0041): each finished run's card gains "After the run". Absent: no section. */
   read_run_after?(run_id: string): Promise<RunAfter>;
+  /** A run's inputs (`GET runs/{id}/input_data`) and its record (`GET runs/{id}`): each run gains a
+   * "Context" button opening what it was given. Absent: the kit's "What the agent received". */
+  read_run_context?: RunContextReader;
+  /** The chat's voice props for the run cards (the speaker on each answer): the same the page passes
+   * to a discussion's chat. Absent: no speaker. */
+  message_props?: AutomationPanelWithMarkdownProps["messageProps"];
+  /** The Edit form's Model section (provider, model, reasoning over the gateway's discovery routes).
+   * ONE object per connection (`automation_model_picker`): the picker re-reads the gateway default
+   * whenever `fetchGatewayDefault` changes identity. Absent: no Model section. */
+  model_picker?: AutomationModelPickerOptions;
 };
+
+/** One model transport per gateway connection (the app keeps one `GatewayClient` per identity). */
+const MODEL_PICKERS = new WeakMap<object, AutomationModelPickerOptions>();
+
+/**
+ * The kit's model transport (`createGatewayModelTransport`) over this connection's credentialed
+ * request (`GatewayClient.fetch_gateway`: base URL + bearer or session CSRF; `path` is the
+ * relative "api/gateway/…" path the kit builds). Built once per client and reused on every render,
+ * so the picker does not refetch the gateway default in a loop. A refusal is thrown with the
+ * gateway's own reason (the picker shows it).
+ */
+export function automation_model_picker(gateway: Pick<GatewayClient, "fetch_gateway">): AutomationModelPickerOptions {
+  const known = MODEL_PICKERS.get(gateway);
+  if (known) return known;
+  const made = createGatewayModelTransport(async (path) => {
+    const r = await gateway.fetch_gateway(path);
+    if (!r.ok) throw await gateway_error(r, request_words(path));
+    return await r.json();
+  });
+  MODEL_PICKERS.set(gateway, made);
+  return made;
+}
 
 /**
  * The kit panel's props for the selected automation, wired to the controller
@@ -506,6 +553,10 @@ export function automation_panel_props(ctl: AutomationsController, host: PanelHo
     onOpenRun: (run_id) => host.on_open_run(run_id),
     ...(host.on_open_workspace ? { onOpenWorkspace: host.on_open_workspace } : {}),
     ...(host.fetch_gateway ? { fetchGateway: host.fetch_gateway } : {}),
+    // The run cards' speaker: the discussion's voice props (spec F).
+    ...(host.message_props ? { messageProps: host.message_props } : {}),
+    // The Edit form's Model section; a saved change arrives through onRevise as `changes.target`.
+    ...(host.model_picker ? { modelPickerOptions: host.model_picker } : {}),
     onAnswerWait: (run_id, wait_key, payload) => ctl.answer_wait(id, run_id, wait_key, payload as Record<string, any>),
     ...(edit ? { editOpen: edit.open, onEditOpenChange: edit.on_change } : {}),
     // The Edit form offers the email options only with a usable account.
@@ -538,27 +589,109 @@ export function workflow_name_of(
   return entries.find((e) => e.bundleId === bundle && e.flowId === flow)?.name || undefined;
 }
 
+/** The automation's Workspaces for the header's chip (spec G): the gateway's one-line summary, and
+ * the chooser it opens in the kit's modal. */
+export type ObserverWorkspaces = {
+  request: WorkspaceRequest;
+  connected: boolean;
+  value: RunWorkspace | null;
+  /** Re-read the summary when this changes (the automation's revision). */
+  refresh_key?: string | number;
+  /** The chooser (AutomationWorkspacesChooser), shown in the modal. */
+  chooser: React.ReactNode;
+};
+
 /**
- * The kit panel with panel-chat's renderers (what `AutomationPanelWithMarkdown` wires), and each
- * run's answer card followed by "After the run" (framework ADR-0041) when the host can read it:
- * what arrived, the note, the alert or why nothing rang, every delivery. No kit change: the
- * section rides on the kit's `renderTurn` for the answer turn.
+ * The automation as a chat (operator 2026-11-27: "FOR ALL PURPOSES, AN AUTOMATION MUST READ LIKE A
+ * CHAT"): the kit's header card (title + state, the buttons, the parameters as chips that open the
+ * Edit form at their section; the Workspaces chip opens the chooser in the kit's modal), then
+ * panel-chat's `AutomationChat` (each run's task and answer as the shared chat messages; where a
+ * result went, from `GET /runs/{id}/after`, as one line under the answer; Context; "Talk about its
+ * latest run" opens a discussion of it here). Nothing between them but the page's own notes.
  */
-export function ObserverAutomationPanel(
-  props: AutomationPanelWithMarkdownProps & { readRunAfter?: (run_id: string) => Promise<RunAfter> },
+export function ObserverAutomationView(
+  props: AutomationPanelWithMarkdownProps & {
+    readRunAfter?: (run_id: string) => Promise<RunAfter>;
+    readRunContext?: RunContextReader;
+    workspaces?: ObserverWorkspaces;
+    /** The page's notes (voice error) and the folder browser, under the header card. */
+    between?: React.ReactNode;
+    /** Reads the next older page of runs; absent when there is none (the gateway's `next_cursor`). */
+    loadEarlier?: () => Promise<void>;
+  },
 ): React.ReactElement {
-  const { fetchGateway, messageProps, readRunAfter, ...rest } = props;
-  const onOpenResource = rest.onOpenResource ?? (fetchGateway ? (r: GatewayResource) => openGatewayResource(fetchGateway, r.url, { name: r.name }) : undefined);
-  const renderTurn = (turn: AutomationTurn): React.ReactNode =>
-    turn.kind === "answer" && readRunAfter ? (
-      <>
-        {renderAutomationTurn(turn, messageProps)}
-        <AfterTheRunLoader run_id={turn.runId} read={readRunAfter} />
-      </>
-    ) : (
-      renderAutomationTurn(turn, messageProps)
-    );
-  return <AutomationPanel {...rest} onOpenResource={onOpenResource} renderText={renderAutomationText} renderTurn={renderTurn} />;
+  const { readRunAfter, readRunContext, workspaces, between, loadEarlier, ...p } = props;
+  const [ws_open, set_ws_open] = useState(false);
+  const [earlier, set_earlier] = useState(false);
+  const summary = use_workspaces_summary(workspaces?.request ?? null, workspaces?.connected === true, workspaces?.value ?? null, workspaces?.refresh_key);
+  const label = summary ?? AUTOMATION_WORKSPACES_TITLE;
+  const headerChip = workspaces
+    ? {
+        label,
+        title: `${summary === null ? AUTOMATION_WORKSPACES_TITLE : workspaces_line(summary)}\n${AUTOMATION_EDIT_WORDS.header.workspaces_open}`,
+        onClick: () => set_ws_open(true),
+      }
+    : undefined;
+  const renderSent = readRunAfter
+    ? (row: OccurrenceRow): React.ReactNode =>
+        row.status === "running" || row.status === "admitted" || row.status === "backoff" ? null : (
+          <RunSentLine run_id={row.run_id} read={readRunAfter} words={(where) => AUTOMATION_EDIT_WORDS.thread.sent_to.replace("{where}", where)} />
+        )
+    : undefined;
+  return (
+    <>
+      <AutomationHeaderCard
+        summary={p.summary}
+        {...(p.definition ? { definition: p.definition } : {})}
+        occurrences={p.occurrences}
+        triggerSources={p.triggerSources}
+        busy={p.busy}
+        {...(p.error ? { error: p.error } : {})}
+        onRevise={p.onRevise}
+        onCommand={p.onCommand}
+        {...(p.workflowPickerOptions ? { workflowPickerOptions: p.workflowPickerOptions } : {})}
+        {...(p.modelPickerOptions ? { modelPickerOptions: p.modelPickerOptions } : {})}
+        {...(p.toolCatalog ? { toolCatalog: p.toolCatalog } : {})}
+        emailStatus={p.emailStatus}
+        {...(p.onOpenMyEmail ? { onOpenMyEmail: p.onOpenMyEmail } : {})}
+        previewSchedule={p.previewSchedule}
+        triggerConnections={p.triggerConnections}
+        mailboxes={p.mailboxes}
+        {...(p.workflowName ? { workflowName: p.workflowName } : {})}
+        {...(headerChip ? { headerChip } : {})}
+        {...(p.onOpenWorkspace ? { onOpenWorkspace: p.onOpenWorkspace } : {})}
+        {...(p.editOpen !== undefined ? { editOpen: p.editOpen, onEditOpenChange: p.onEditOpenChange } : {})}
+        renderText={renderAutomationText}
+      />
+      {between}
+      <AutomationChat
+        summary={p.summary}
+        occurrences={p.occurrences}
+        {...(loadEarlier
+          ? {
+              onLoadEarlier: () => {
+                set_earlier(true);
+                void loadEarlier().finally(() => set_earlier(false));
+              },
+              loadingEarlier: earlier,
+            }
+          : {})}
+        {...(p.fetchGateway ? { fetchGateway: p.fetchGateway } : {})}
+        {...(p.messageProps ? { messageProps: p.messageProps } : {})}
+        onTalk={(text, index) => p.onDiscuss(index, text)}
+        {...(readRunContext ? { readRunContext } : {})}
+        {...(renderSent ? { renderSent } : {})}
+        onAnswerWait={(run_id, wait_key, payload) => p.onAnswerWait(run_id, wait_key, payload as Record<string, any>)}
+        onSeen={p.onSeen}
+        {...(p.nowMs !== undefined ? { nowMs: p.nowMs } : {})}
+      />
+      {workspaces ? (
+        <AfModal open={ws_open} onClose={() => set_ws_open(false)} size="narrow" title={AUTOMATION_WORKSPACES_TITLE} className="auto_workspaces_dialog">
+          {workspaces.chooser}
+        </AfModal>
+      ) : null}
+    </>
+  );
 }
 
 /** The detail half: the kit panel, or the legacy explanation. Hook-free.
@@ -566,11 +699,15 @@ export function ObserverAutomationPanel(
  * `onOpenWorkspace`) shows above the panel. */
 export function AutomationDetailView(props: {
   workflowPickerOptions?: AutomationWorkflowPickerOptions;
-  availableTools?: string[];
+  /** The gateway's tool catalog (`normalizeToolCatalog` of discovery/tools): the Edit form offers
+   * "Choose per tool". Absent (not read, or refused): the two plain choices only. */
+  toolCatalog?: readonly ToolCatalogItem[];
   ctl: AutomationsController;
   host: PanelHostHandlers;
   h: AutomationsHandlers;
   browser?: React.ReactNode;
+  /** A line above the panel (the page's voice error). */
+  notice?: React.ReactNode;
   edit?: PanelEdit;
   /** The automation's Workspaces: its one line, and the chooser while its Edit form is open. Absent = neither. */
   workspaces?: { request: WorkspaceRequest; connected: boolean; revisions: WorkspaceRevisions };
@@ -621,43 +758,43 @@ export function AutomationDetailView(props: {
   const ctl = props.ctl;
   const definition = d.definition;
   const value = automation_workspace(definition);
-  // Occurrence turns render as the shared chat cards (panel-chat), text
-  // through the shared renderer (markdown, tables, code, JSON).
+  // The runs are the shared chat cards (panel-chat's AutomationPanelWithMarkdown); the Workspaces
+  // are the header's chip, its chooser in the kit's modal (spec G: one header, no fold above it).
+  const workspaces: ObserverWorkspaces | undefined =
+    ws && definition
+      ? {
+          request: ws.request,
+          connected: ws.connected,
+          value,
+          refresh_key: d.summary.revision ?? "",
+          chooser: (
+            <AutomationWorkspacesChooser
+              footer={<p className="help_text muted auto_workspaces_help">Each change is saved at once as a new revision; it applies from the next run.</p>}
+              id_prefix={`observer-automation-workspace-${d.automation_id}`}
+              connected={ws.connected}
+              request={ws.request}
+              value={value}
+              disabled={ctl.state.busy}
+              on_change={(next) => save_automation_workspace(ctl, ws.revisions, { automation_id: d.automation_id, summary: d.summary, definition }, next, randomId())}
+            />
+          ),
+        }
+      : undefined;
+  // The header card first, the thread second (the page's notes and the folder browser between
+  // them only while they show).
   return (
-    <section className="pane auto_detail">
-      {props.browser ?? null}
-      {ws && definition ? (
-        <div className="auto_workspaces" data-section="workspaces" data-editing={props.edit?.open ? "true" : undefined}>
-          {props.edit?.open ? (
-            // Folded while editing too (UX re-review #5): the policy is a detail, opened on purpose.
-            <details className="auto_workspaces_details" data-field="workspaces-details">
-              <summary>Workspaces</summary>
-              <AutomationWorkspacesChooser
-                footer={<p className="help_text muted auto_workspaces_help">Each change is saved at once as a new revision; it applies from the next run.</p>}
-                id_prefix={`observer-automation-workspace-${d.automation_id}`}
-                connected={ws.connected}
-                request={ws.request}
-                value={value}
-                disabled={ctl.state.busy}
-                on_change={(next) => save_automation_workspace(ctl, ws.revisions, { automation_id: d.automation_id, summary: d.summary, definition }, next, randomId())}
-              />
-            </details>
-          ) : (
-            // The workspace policy is a detail (UX review 2026-10-25 #4), not the first line a person reads.
-            <details className="auto_workspaces_details" data-field="workspaces-details">
-              <summary>Workspaces</summary>
-              <AutomationWorkspacesLine request={ws.request} connected={ws.connected} value={value} refresh_key={d.summary.revision ?? ""} />
-            </details>
-          )}
-        </div>
-      ) : null}
+    <section className="pane auto_detail auto_detail_chat" data-automation-id={d.automation_id}>
       {p ? (
-        <ObserverAutomationPanel
+        <ObserverAutomationView
           {...p}
-          readRunAfter={props.host.read_run_after}
+          {...(props.host.read_run_after ? { readRunAfter: props.host.read_run_after } : {})}
+          {...(props.host.read_run_context ? { readRunContext: props.host.read_run_context } : {})}
+          {...(workspaces ? { workspaces } : {})}
           workflowName={workflow_name_of(definition?.target.workflow_id, props.workflowPickerOptions?.workflows?.data?.entries)}
           workflowPickerOptions={props.workflowPickerOptions}
-          availableTools={props.availableTools}
+          {...(props.toolCatalog ? { toolCatalog: props.toolCatalog } : {})}
+          {...(d.next_cursor ? { loadEarlier: () => ctl.load_more() } : {})}
+          between={props.notice || props.browser ? <>{props.notice ?? null}{props.browser ?? null}</> : null}
         />
       ) : null}
     </section>
@@ -682,7 +819,8 @@ export function route_row_action(
  * browser toggle. */
 export function AutomationsPage(props: {
   workflowPickerOptions?: AutomationWorkflowPickerOptions;
-  availableTools?: string[];
+  /** See `AutomationDetailView.toolCatalog`. */
+  toolCatalog?: readonly ToolCatalogItem[];
   ctl: AutomationsController;
   gateway: GatewayClient;
   active: boolean;
@@ -718,11 +856,11 @@ export function AutomationsPage(props: {
     document.addEventListener("visibilitychange", on);
     return () => document.removeEventListener("visibilitychange", on);
   }, []);
+  // Spec C: ONE timer, while the page is shown and visible: 3 s while the open automation has a
+  // run in progress (its live line), else the 30 s list poll (`poll_automations`).
   useEffect(() => {
     if (!props.active || !visible || !props.available.available) return;
-    void ctl.refresh();
-    const t = window.setInterval(() => void ctl.refresh(), AUTOMATIONS_POLL_MS);
-    return () => window.clearInterval(t);
+    return poll_automations(ctl, { visible: () => document.visibilityState !== "hidden" });
   }, [ctl, props.active, visible, props.available.available]);
   const detail = ctl.state.detail;
   // The list's feedback line is brief.
@@ -736,11 +874,31 @@ export function AutomationsPage(props: {
   // the chat opens on that session, here.
   // One stable reader per connection (the loader re-reads when this identity changes).
   const read_run_after = React.useCallback((run_id: string) => props.gateway.get_run_after(run_id) as Promise<RunAfter>, [props.gateway]);
+  // One stable reader per connection (the Context dialog re-reads when this identity changes).
+  const read_run_context = React.useMemo<RunContextReader>(() => ({ input_data: (run_id) => props.gateway.get_run_input_data(run_id), run: (run_id) => props.gateway.get_run(run_id) }), [props.gateway]);
+  // Voice (spec F): the run cards get the same voice props as a discussion's chat — a speaker on
+  // each answer when the gateway has a voice output.
+  const [voice_prefs] = use_voice_prefs();
+  const [voice_error, set_voice_error] = useState("");
+  const voice = use_observer_voice({ gateway: props.active ? props.gateway : null, session_id: props.voice_session_id || "", prefs: voice_prefs, on_error: set_voice_error, on_transcript: () => {} });
+  const message_props: PanelHostHandlers["message_props"] = voice.tts_supported
+    ? {
+        onSpeakToggle: (m) => {
+          set_voice_error("");
+          void voice.toggle_tts(String(m.id || ""), String(m.content || ""));
+        },
+        getSpeakState: (m) => (voice.tts_playback.key && voice.tts_playback.key === String(m.id || "") ? voice.tts_playback.status : "idle"),
+      }
+    : undefined;
   const host: PanelHostHandlers = {
     ...props.host,
     on_open_workspace: (run_id) => set_files_run((cur) => (cur === run_id ? "" : run_id)),
     fetch_gateway: props.gateway.fetch_gateway,
     read_run_after: read_run_after,
+    read_run_context: read_run_context,
+    ...(message_props ? { message_props } : {}),
+    // The same transport object for this connection on every render.
+    model_picker: automation_model_picker(props.gateway),
     on_open_session: (session, notice, index) => {
       props.host.on_open_session(session, notice, index);
       if (!detail) return;
@@ -792,7 +950,7 @@ export function AutomationsPage(props: {
       ) : (
         <AutomationDetailView
           workflowPickerOptions={props.workflowPickerOptions}
-          availableTools={props.availableTools}
+          {...(props.toolCatalog ? { toolCatalog: props.toolCatalog } : {})}
           ctl={ctl}
           host={host}
           h={h}
@@ -801,6 +959,13 @@ export function AutomationsPage(props: {
             on_change: (open) => set_edit_id(open && detail ? detail.automation_id : ""),
           }}
           workspaces={props.workspace_request ? { request: props.workspace_request, connected: props.active, revisions: revisions_ref.current } : undefined}
+          notice={
+            voice_error ? (
+              <div className="observe_context_card error" role="alert" data-voice-error="true">
+                {voice_error}
+              </div>
+            ) : undefined
+          }
           browser={
             files_run ? (
               <WorkspaceBrowser

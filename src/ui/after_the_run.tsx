@@ -224,6 +224,55 @@ export async function read_with_tries<T>(read: () => Promise<T>, delays: readonl
   throw last;
 }
 
+/**
+ * Where a run's result went, in ONE line (the automation thread's answer footer): each delivery
+ * this route recorded, "Console, Watch (Series 11) by push notification, Email by email", a failed
+ * one with its reason. Null when nothing was sent (no delivery recorded).
+ */
+export function sent_line(after: RunAfter): string | null {
+  if (!after.deliveries.length) return null;
+  const parts = after.deliveries.map((d) => {
+    const name = CHANNEL_WORDS[d.channel] || d.channel;
+    const where = d.device_name ? `${name} (${d.device_name})` : name;
+    if (d.state === "failed") return `${where}: not delivered${d.reason ? ` (${d.reason})` : ""}`;
+    if (d.channel === "console") return where;
+    return `${where} by ${d.via === "push" ? "push notification" : d.via === "outbox" ? "email" : "the app"}`;
+  });
+  return parts.join(", ");
+}
+
+/** `sent_line` read from the route (re-read while deliveries are still being recorded): nothing while
+ * it reads, when nothing was sent, and when the read fails (operator 2026-11-28: a run the gateway no
+ * longer has is not an error a person can act on; a message never shows raw error text). */
+export function RunSentLine(props: { run_id: string; read: (run_id: string) => Promise<RunAfter>; words: (where: string) => string }): React.ReactElement | null {
+  const { run_id, read } = props;
+  const [state, set_state] = useState<AfterTheRunState>({ status: "loading" });
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    let alive = true;
+    let tries = 0;
+    const go = async () => {
+      tries += 1;
+      try {
+        const after = await read_with_tries(() => read(run_id));
+        if (!alive) return;
+        set_state({ status: "ready", after });
+        if (should_read_again(after, tries)) timer.current = setTimeout(go, AFTER_REREAD_MS);
+      } catch (e) {
+        if (alive) set_state((cur) => (cur.status === "ready" ? cur : { status: "failed", error: e instanceof Error ? e.message : String(e) }));
+      }
+    };
+    void go();
+    return () => {
+      alive = false;
+      if (timer.current) clearTimeout(timer.current);
+    };
+  }, [run_id, read]);
+  if (state.status !== "ready") return null;
+  const line = sent_line(state.after);
+  return line ? <span className="run_sent" data-field="sent">{props.words(line)}</span> : null;
+}
+
 export function AfterTheRunLoader(props: { run_id: string; read: (run_id: string) => Promise<RunAfter> }): React.ReactElement {
   const { run_id, read } = props;
   const [state, set_state] = useState<AfterTheRunState>({ status: "loading" });

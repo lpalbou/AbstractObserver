@@ -9,7 +9,7 @@ import type { AutomationsClient } from "@abstractframework/ui-kit";
 
 import { AutomationsController, type AutomationsHost } from "./automations";
 import { AutomationDetailView, type AutomationsHandlers, type PanelHostHandlers } from "./automations_page";
-import { AfterTheRunView, delivery_sentence, quiet_sentence, read_with_tries, should_read_again, type RunAfter } from "./after_the_run";
+import { AfterTheRunView, delivery_sentence, quiet_sentence, read_with_tries, sent_line, should_read_again, type RunAfter } from "./after_the_run";
 import { GatewayClient } from "../lib/gateway_client";
 
 const GMAIL: RunAfter = {
@@ -120,7 +120,15 @@ describe("the run card carries it", () => {
   }
   const h = { on_select() {}, on_row_action() {}, on_legacy_action() {}, on_confirm_archive() {}, on_cancel_archive() {}, on_status_filter() {}, on_refresh() {}, on_new() {}, on_show_archived() {} } as AutomationsHandlers;
 
-  it("each finished run's answer is followed by After the run (spinner first) when the host reads it; none without a reader", async () => {
+  // Operator 2026-11-27: an automation reads as a chat; where a result went is ONE quiet line in
+  // its answer's footer (`RunSentLine`), never a section in a frame around the run.
+  it("where it went is one line: each delivery, its channel, device and route; nothing when nothing was sent", () => {
+    expect(sent_line(GMAIL)).toBe("Console, Watch (Apple Watch) by push notification, Phone (iPhone) by the app");
+    expect(sent_line({ ...GMAIL, deliveries: [] })).toBeNull();
+    expect(sent_line({ ...GMAIL, deliveries: [{ channel: "email", via: "outbox", state: "failed", reason: "mailbox refused" }] })).toBe("Email: not delivered (mailbox refused)");
+  });
+
+  it("the automation view has no After the run section (the answer card carries its line)", async () => {
     const ctl = setup();
     await ctl.refresh();
     await ctl.select("a1");
@@ -128,10 +136,7 @@ describe("the run card carries it", () => {
     const with_reader: PanelHostHandlers = { on_open_run: () => {}, on_open_session: () => {}, read_run_after: read };
     const html = renderToStaticMarkup(<AutomationDetailView ctl={ctl} host={with_reader} h={h} />);
     expect(html).toContain("Four emails look like keys.");
-    expect(html).toContain('data-section="after-the-run"');
-    expect(html.indexOf("Four emails look like keys.")).toBeLessThan(html.indexOf('data-section="after-the-run"'));
-    expect(html).toContain("Reading what happened after the run");
-    const without: PanelHostHandlers = { on_open_run: () => {}, on_open_session: () => {} };
-    expect(renderToStaticMarkup(<AutomationDetailView ctl={ctl} host={without} h={h} />)).not.toContain("after-the-run");
+    expect(html).not.toContain("after-the-run");
+    expect(html).not.toContain("Reading what happened after the run");
   });
 });

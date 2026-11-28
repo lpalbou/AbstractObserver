@@ -179,7 +179,7 @@ describe("the automation's folder in a web app: browse, open, download through t
     expect(tabOpenPlan("image/svg+xml")).toEqual({ mode: "open", type: "text/plain;charset=utf-8" });
   });
 
-  it("the panel's folder controls open the kit browser for that run, above the panel", () => {
+  it("the header's Files chip opens the kit browser for that run, under the header card, above the thread", () => {
     const s = summary();
     const ctl = { state: { selected_id: "a1", busy: false, trigger_sources: [], detail: { automation_id: "a1", summary: s, occurrences: [], next_cursor: null } } } as any;
     const opened: string[] = [];
@@ -188,8 +188,8 @@ describe("the automation's folder in a web app: browse, open, download through t
     p.onOpenWorkspace!("a1");
     expect(opened).toEqual(["a1"]);
     const html = renderToStaticMarkup(<AutomationDetailView ctl={ctl} host={host} h={{} as AutomationsHandlers} browser={<div data-probe="browser" />} />);
-    expect(html.indexOf('data-probe="browser"')).toBeGreaterThan(-1);
-    expect(html.indexOf('data-probe="browser"')).toBeLessThan(html.indexOf("af-auto"));
+    expect(html.indexOf('data-probe="browser"')).toBeGreaterThan(html.indexOf("af-auto-headcard"));
+    expect(html.indexOf('data-probe="browser"')).toBeLessThan(html.indexOf("pc-automation-chat"));
     // The kit panel shows its folder control only when the host can open it.
     expect(renderToStaticMarkup(<AutomationDetailView ctl={ctl} host={host} h={{} as AutomationsHandlers} />)).toContain('data-action="open-workspace"');
     // The runs read as the shared chat cards (panel-chat ChatMessageCard).
@@ -231,7 +231,9 @@ describe("gateway-supplied links (ledger, artifacts) open through the Observer's
     // The panel renders buttons (never raw hrefs) for the ledger and the artifact.
     const html = renderToStaticMarkup(<AutomationPanelWithMarkdown {...p} />);
     expect(html).toContain('data-action="open-ledger-json"');
-    expect(html).toContain('data-action="open-artifact"');
+    // Card chrome (spec F): the run's files are the answer card's chips, never the panel's own list.
+    expect(html).not.toContain('data-action="open-artifact"');
+    expect(html).not.toContain("af-auto-artifacts");
     expect(html).not.toContain('href="/api/gateway/');
     // What those buttons call: the kit's open through our fetch.
     const { openGatewayResource } = await import("@abstractframework/panel-chat");
@@ -252,15 +254,19 @@ describe("gateway-supplied links (ledger, artifacts) open through the Observer's
     expect(r.auth).toEqual(["Bearer tok", "Bearer tok"]);
   });
 
-  it("the Automations page hands the panel the gateway client's fetch (ledger/artifact buttons present)", () => {
+  // Operator 2026-11-27: an automation reads as a chat; the old run frame (its Run details with the
+  // ledger buttons) is gone. The chat's file chips read through the gateway's fetch (next test).
+  it("the Automations page mounts the header card and the automation's chat, no run frame", () => {
     const base = ctl_with();
     const ctl = { state: { ...INITIAL_AUTOMATIONS_STATE, ...base.state, items: [base.state.detail.summary] }, subscribe: () => () => {}, refresh: async () => {} } as any;
     const gw = new GatewayClient({ base_url: "", auth_token: "" });
     const html = renderToStaticMarkup(
       <AutomationsPage ctl={ctl} gateway={gw} active={false} available={{ available: true, reason: "" }} host={{ on_open_run: () => {}, on_open_session: () => {} }} h={{} as AutomationsHandlers} />,
     );
-    expect(html).toContain('data-action="open-ledger-json"');
-    expect(html).toContain('data-action="open-artifact"');
+    expect(html).toContain("af-auto-headcard");
+    expect(html).toContain("pc-automation-chat");
+    expect(html).not.toContain('data-action="open-ledger-json"');
+    expect(html).not.toContain('data-chrome="card"');
   });
 
   it("the panel is handed the Observer's credentialed fetch", () => {

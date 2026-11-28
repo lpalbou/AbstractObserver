@@ -87,25 +87,32 @@ export function forget_workspace_summaries(request: WorkspaceRequest): void {
   summaries.delete(request);
 }
 
-/** "Workspaces: <summary>" for one automation (card / detail). Nothing while unknown; the gateway's sentence when it refuses. */
-export function AutomationWorkspacesLine(props: { request: WorkspaceRequest | null; connected: boolean; value: RunWorkspace | null; refresh_key?: string | number }): React.ReactElement | null {
+/** The gateway's one-line summary of an automation's workspaces (its sentence when it refuses); null while unknown. */
+export function use_workspaces_summary(request: WorkspaceRequest | null, connected: boolean, value: RunWorkspace | null, refresh_key?: string | number): string | null {
   const [text, set_text] = useState<string | null>(null);
-  const key = JSON.stringify(props.value);
+  const key = JSON.stringify(value);
   useEffect(() => {
-    if (!props.connected || !props.request) {
+    if (!connected || !request) {
       set_text(null);
       return;
     }
     let live = true;
-    workspace_summary(props.request, props.value)
-      .then((s) => live && set_text(workspaces_line(s)))
-      .catch((e) => live && set_text(workspaces_line(workspaceErrorSentence(e))));
+    workspace_summary(request, value)
+      .then((s) => live && set_text(s))
+      .catch((e) => live && set_text(workspaceErrorSentence(e)));
     return () => {
       live = false;
     };
     // `value` is identified by `key`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.request, props.connected, key, props.refresh_key]);
+  }, [request, connected, key, refresh_key]);
+  return text;
+}
+
+/** "Workspaces: <summary>" for one automation (card / detail). Nothing while unknown; the gateway's sentence when it refuses. */
+export function AutomationWorkspacesLine(props: { request: WorkspaceRequest | null; connected: boolean; value: RunWorkspace | null; refresh_key?: string | number }): React.ReactElement | null {
+  const summary = use_workspaces_summary(props.request, props.connected, props.value, props.refresh_key);
+  const text = summary === null ? null : workspaces_line(summary);
   if (!text) return null;
   return (
     <span className="auto_workspaces_line" data-field="workspaces" title={text}>

@@ -7,8 +7,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  DISCUSS_LABEL,
   SCHEDULE_PRESETS,
+  automationRunTask,
   TOOL_APPROVAL_CONSENT,
   currentOccurrenceLabel,
   attentionLabel,
@@ -167,6 +167,13 @@ afterEach(async () => {
 
 // --- Launch → Automate ------------------------------------------------------------
 
+
+/** A run's two chat messages in the rendered thread: its task's card and the card after it. */
+function run_cards(html: string, run_id: string): { task: string; answer: string } {
+  const cards = html.split(/(?=<div class="pc-chat-(?:item|hint)\b)/);
+  const at = cards.findIndex((c) => c.includes(`data-foot="task" data-run-id="${run_id}"`));
+  return { task: at >= 0 ? cards[at] : "", answer: at >= 0 ? cards[at + 1] ?? "" : "" };
+}
 describe("Launch → Automate builds the exact POST /api/gateway/automations body", () => {
   const news: WorkflowChoice = { kind: "bundle", bundle_id: "news-agent", flow_id: "main" };
 
@@ -409,7 +416,7 @@ describe("Automations page", () => {
     await pending;
     expect(ctl.state.detail?.definition?.revision).toBe(1);
     expect(ctl.state.detail!.occurrences).toHaveLength(2); // stub pages of 2, newest first
-    expect(detail_html()).toContain("Load earlier runs (5 more)");
+    expect(detail_html()).toContain('data-action="load-earlier">Earlier runs (5 more)</button>');
     const before = stub.requests.length;
     automation_panel_props(ctl, host_handlers)!.onLoadMore(); // the panel's button
     await vi.waitFor(() => expect(ctl.state.detail!.occurrences).toHaveLength(4));
@@ -417,19 +424,19 @@ describe("Automations page", () => {
     while (ctl.state.detail!.next_cursor) await ctl.load_more();
     expect(ctl.state.detail!.occurrences).toHaveLength(OCC.items.length);
     const html = detail_html();
-    // Every trigger turn is shown exactly as the shared chat renderer renders it.
+    // Every run's task is a user message of the shared chat, rendered as the chat renders it.
     for (const o of OCC.items) {
-      const start = html.indexOf(`data-index="${o.index}"`);
-      expect(start, `occurrence #${o.index}`).toBeGreaterThan(-1);
-      const trigger = html.slice(start, html.indexOf('data-turn="answer"', start));
-      expect(trigger).toContain(unescape(renderToStaticMarkup(renderAutomationText(o.user_turn))));
+      const { task } = run_cards(html, o.run_id);
+      expect(task, `run #${o.index}`).toContain(`Run #${o.index}`);
+      expect(task).toContain('class="pc-chat-item pc-chat-item--user"');
+      expect(task).toContain(unescape(renderToStaticMarkup(renderAutomationText(automationRunTask(o).text))));
     }
     const failed = OCC.items.find((o: any) => o.status === "failed");
     expect(failed.failure, "fixture carries the failure field").toBeTruthy();
-    expect(html).toContain(failed.failure.message);
+    expect(run_cards(html, failed.run_id).answer).toContain("pc-chat-item--error");
     const waiting = OCC.items.find((o: any) => o.waits.length);
-    expect(html).toContain(waiting.waits[0].prompt);
-    expect(html).toContain(DISCUSS_LABEL); // the kit's label, whatever its wording
+    expect(html).toContain(waiting.waits[0].prompt); // the thread's question panel
+    expect(html).toContain('placeholder="Talk about its latest run"'); // "Discuss this run" is the composer
     // Chat order: oldest first within what is loaded.
     const views = occurrenceViews(ctl.state.detail!.occurrences);
     expect(views.map((v) => v.row.index)).toEqual([...OCC.items].map((o: any) => o.index).sort((a: number, b: number) => a - b));
@@ -497,18 +504,15 @@ describe("Automations page", () => {
     await ctl.select(INBOX_ID);
     while (ctl.state.detail!.next_cursor) await ctl.load_more();
     const html = renderToStaticMarkup(<AutomationDetailView ctl={ctl} host={host_handlers} h={noop_handlers} />);
-    const start = html.indexOf(`data-index="${md.index}"`);
-    const li = html.slice(start, html.indexOf("</li>", start));
-    const answer = li.slice(li.indexOf('data-turn="answer"'));
+    const { task: trigger, answer } = run_cards(html, md.run_id);
     expect(answer).toContain('<table class="pc-md_table">');
     expect(answer).toMatch(/<pre[^>]*><code class="language-json">/);
     expect(answer).not.toContain("|---|");
     expect(answer).not.toMatch(/(^|>)## /);
     expect(html).not.toContain('data-unformatted="true"');
     expect(html).not.toContain('data-text-rendering="unformatted"');
-    // A heading right after the trigger line is a heading, not literal text (CommonMark).
-    const trigger = li.slice(0, li.indexOf('data-turn="answer"'));
-    if (/\n#{1,6} /.test(md.user_turn)) {
+    // A heading in the task is a heading, not literal text (CommonMark).
+    if (/(^|\n)#{1,6} /.test(automationRunTask(md).text)) {
       expect(trigger).toMatch(/<h[1-6][^>]*>/);
       expect(trigger).not.toMatch(/(>|<br\/>)#{1,6} /);
     }
@@ -584,7 +588,8 @@ describe("Automations page", () => {
     const waits = OCC.items[0].waits;
     const ask = waits.find((w: any) => w.kind === "ask_user");
     const tool = waits.find((w: any) => w.kind === "tool_approval");
-    expect(detail_html()).toContain(tool.details[0].name); // the panel lists what it would approve
+    // The thread asks one thing at a time, the oldest first: the question, then (answered) the approval.
+    expect(detail_html()).toContain(ask.prompt);
     const p = automation_panel_props(ctl, host_handlers)!;
     const before = stub.requests.length;
     await expect(p.onAnswerWait(ask.run_id, ask.wait_key, { approved: true })).rejects.toMatchObject({ message: expect.stringMatching(/ask_user/) });
@@ -799,7 +804,9 @@ describe("operator scenarios (walked against the stub gateway)", () => {
     stub.fire(id, { answer: "Two model releases today." });
     await ctl.refresh();
     const detail = detail_html();
-    expect(detail).toContain("manual: run now (cmd-s1-run)");
+    // The run by hand reads as such in its task's footer; the scheduled one as on schedule.
+    expect(detail).toContain("Run #1 · run by hand");
+    expect(detail).toContain("Run #2 · on schedule");
     expect(detail).toContain("Two model releases today.");
     expect(ctl.state.detail!.occurrences).toHaveLength(2);
   });
