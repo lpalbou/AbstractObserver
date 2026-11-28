@@ -76,6 +76,7 @@ import {
   CONTEXT_RECEIPT,
   CONTEXT_RUNS,
   FAILED_DETAIL,
+  FAILED_REASON,
   stubRunId,
   EMPTY_LIST_MODEL,
   FAILED_ID,
@@ -475,12 +476,13 @@ async function waveWalk(page, vp, stub) {
   check(vp.name, "load earlier: the same run stays at the same place", kept && before && Math.abs(kept.row_top - before.row_top) <= 2, r.load_more);
   await shot(page, vp, "w-load-earlier");
 
-  // 3. The failed automation's panel: why it stopped (the kit's failed note).
+  // 3. The failed automation's panel: the kit's failed note, two lines (it has not restarted by itself; then
+  // the gateway's fact about what happened).
   await row(page, FAILED_ID).locator(".auto_row_main").click();
   const note = page.locator(".auto_detail .af-auto__failed");
   await note.waitFor({ timeout: 10000 });
   r.failed_note = await note.innerText();
-  check(vp.name, "failed: the panel says why it stopped", r.failed_note.includes("could not start its run"), r.failed_note);
+  check(vp.name, "failed: the panel says it has not restarted by itself, then why it stopped", r.failed_note.startsWith(`This automation hit a problem and has not restarted by itself. You can restart it now.\n${FAILED_REASON}`), r.failed_note);
   await shot(page, vp, "w-failed-panel");
 
   // 4. The Edit dialog on the interval automation: all six sections, Choose per tool, Discard.

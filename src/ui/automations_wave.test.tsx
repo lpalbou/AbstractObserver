@@ -219,11 +219,10 @@ describe("against the stub gateway with the failed-automation change", () => {
     expect(ctl.state.items.find((s) => s.automation_id === FAILED_ID)!.status).toBe("active");
   });
 
-  it("the panel of a failed automation says why it stopped (the kit's failed note)", async () => {
+  it("the panel of a failed automation says it has not restarted by itself, then why it stopped (the kit's failed note, two lines)", async () => {
     await ctl.select(FAILED_ID);
     const html = unescape(renderToStaticMarkup(<AutomationDetailView ctl={ctl} host={host} h={handlers} />));
-    expect(html).toContain(`<span data-fact="failed_reason">`);
-    expect(html).toContain(FAILED_REASON);
+    expect(html).toContain(`<span>This automation hit a problem and has not restarted by itself. You can restart it now.</span><span data-fact="failed_reason">${FAILED_REASON}</span>`);
   });
 
   it("a stopped automation: Restart in its row (in place of Run now) and in the header notice; it comes back active with a next run", async () => {

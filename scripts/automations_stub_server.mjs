@@ -271,7 +271,8 @@ export const CONTEXT_NOTIFY_OTHER = { title: "AI digest ready", body: "Six new i
 export const stubRunId = (id, index) => `${id.slice(0, 24)}${String(index).padStart(12, "0")}`;
 /** The raw error the failed automation stopped on (served apart from the sentence, as `failed_detail`). */
 export const FAILED_DETAIL = "Effect failed after 1 attempts: Workflow 'python-digest@1' not found in registry";
-export const FAILED_REASON = "It stopped because the gateway could not start its run (the host was restarting). Check it, then turn it back on.";
+/** The sentence the gateway serves as `failed_reason`: a plain fact, what happened and when (the gateway's `stopped_sentence`), no instruction. */
+export const FAILED_REASON = "It stopped on 7 Nov while starting run #3.";
 export const MISSING_FLOW = { workflow_id: "python-digest@0.0.9:main", bundle_ref: "python-digest@0.0.9", flow_id: "main" };
 export const PAUSED_REASON = `Its workflow ${MISSING_FLOW.workflow_id} is not installed on this gateway: choose another one in Edit, then turn it back on.`;
 export const RUNNING_PAST_RUNS = 60;

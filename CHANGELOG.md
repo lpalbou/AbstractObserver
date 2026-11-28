@@ -3,13 +3,14 @@
 ## [Unreleased]
 
 - **A stopped automation has a Restart button** (operator 2026-11-28: "a user MUST have a way to
-  reactivate it"). In its header the notice says why it stopped in one sentence and carries a filled
-  **Restart** (sends `automation.resume`; busy while sent; "Back on. Next run: …" once it is back; the
+  reactivate it"). In its header the notice says, on two lines, "This automation hit a problem and
+  has not restarted by itself. You can restart it now." and the gateway's sentence about what happened
+  ("It stopped on 7 Nov while starting run #38."), and carries a filled **Restart** (sends `automation.resume`; busy while sent; "Back on. Next run: …" once it is back; the
   gateway's own sentence if it refuses). Its card in the list shows **Restart** in place of the dimmed
   Run now, so it can be restarted without opening it. A paused automation with a reason shows **Edit**
   (at the Flow section when its flow is missing) or **Turn back on**; an archived one **Unarchive**.
   The raw error is under Details, "Technical details". The Active switch still works. The automations
-  stub serves `failed_detail` and `stopAgain(id)`; the hermetic shots script walks both Restart paths
+  stub serves `failed_detail`, a fact-only `failed_reason` like the gateway's, and `stopAgain(id)`; the hermetic shots script walks both Restart paths
   and Details (`--only restart`).
 - **An automation reads as a chat.** Its pane is two things: the kit's header card
   (`AutomationHeaderCard`: the title and its state, then the buttons on their own row, then the
