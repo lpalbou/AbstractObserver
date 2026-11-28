@@ -57,15 +57,17 @@ describe("no jargon in the person's view", () => {
     const panel_host: PanelHostHandlers = { on_open_run: () => {}, on_open_session: () => {}, on_open_workspace: () => {} };
     const workflows = { status: "ready", data: { interfaceId: null, entries: ENTRIES, gatewayDefault: null }, error: "", reload: () => {} } as any;
     const detail = unescape(renderToStaticMarkup(<AutomationDetailView ctl={ctl} host={panel_host} h={h} workflowPickerOptions={{ interfaceId: null, workflows } as any} workspaces={{ request: (async () => ({})) as any, connected: false, revisions: { expected: () => 3, changes: (_id: string, c: any) => c, note: () => {} } as any }} />));
-    const header = detail.slice(0, detail.indexOf('<details class="af-auto__definition"'));
-    expect(header).toContain('<dt>Flow</dt><dd data-fact="workflow">Release digest</dd>');
+    const header = detail.slice(0, detail.indexOf("</header>"));
+    expect(header).toMatch(/data-fact="workflow">[^]*?<span class="af-auto__chip-text">Release digest<\/span>/);
     expect(header).not.toContain("Release-digest@0.0.0");
     expect(header.replace(/<[^>]+>/g, " ")).not.toContain(s.workspace_root); // the path is only the Files button's tooltip
     expect(header).not.toContain('data-fact="revision"');
-    // The workspace policy is folded under "Workspaces"; the target id, folder and revision under Details.
-    expect(detail).toMatch(/<details class="auto_workspaces_details" data-field="workspaces-details"><summary>Workspaces<\/summary>/);
-    expect(detail).toContain('data-def="target"><code>Release-digest@0.0.0:4dee0431</code>');
-    expect(detail).toContain('<span class="af-auto__definition-title">Details</span>');
+    // Spec G: no fold. The workspaces are the header's Workspaces chip (it opens the chooser in the
+    // kit's modal); the target id, folder and revision are in the Details dialog (one press away).
+    expect(detail).not.toContain("auto_workspaces_details");
+    expect(header).toMatch(/data-fact="workspaces">[^]*?data-action="open-workspaces"/);
+    expect(header).toMatch(/<button[^>]*data-action="details"[^>]*aria-haspopup="dialog"/);
+    expect(header).not.toContain("Release-digest@0.0.0:4dee0431");
   });
 
   it("run #1, never occurrence #1; conversation, never session; flow, never workflow", () => {

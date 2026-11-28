@@ -34,6 +34,30 @@
   justify-content: center;
 }
 
+/* An automation as a chat: the header card stays at the top, the thread scrolls under it (the
+ * thread is its own scroll surface, as in a discussion). */
+.auto_detail_chat {
+  overflow: hidden;
+}
+.auto_detail_chat > .pc-workflow-chat {
+  flex: 1 1 auto;
+  min-height: 0;
+  border: 1px solid var(--ui-border-1);
+  border-radius: var(--radius-lg, 10px);
+  overflow: hidden;
+}
+@media (max-width: 1023.98px) {
+  /* The page stacks into one scroll (space.css), but a chat is its own scroll surface: the
+   * automation pane keeps a screen's height, its header card on top, its thread scrolling under it
+   * (as the thread of a discussion would in a pane of its own). */
+  .page.auto_page > .pane.auto_detail.auto_detail_chat {
+    flex: 0 0 auto;
+    height: calc(100dvh - 72px);
+    min-height: 420px;
+    overflow: hidden;
+  }
+}
+
 .auto_rows {
   list-style: none;
   margin: 0;
@@ -274,20 +298,7 @@
   margin: 0 0 8px;
 }
 
-/* ADR 0048: the paused automations, folded under "Paused · N" after the active ones. */
-.auto_paused {
-  margin: 12px 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.auto_paused_toggle {
-  align-self: flex-start;
-  color: var(--text-muted, inherit);
-}
-.auto_paused_toggle .pane_title {
-  font-size: inherit;
-}
+/* ADR 0048 / spec A: the folds "Failed · N" and "Paused · N" are the kit's (.af-auto-group, theme.css). */
 
 
 /* State as word then icon ("Active ▶", "Paused ⏸"). */
@@ -519,6 +530,144 @@
 }
 @media (max-width: 479.98px) {
   .after_run_facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Context of a run (run_context.tsx): what the run was given, in the kit's modal (a phone gets the sheet). */
+.run_ctx {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  color: var(--text-primary);
+}
+.run_ctx_summary {
+  margin: 0;
+  font-weight: 600;
+}
+.run_ctx_warn,
+.run_ctx_error {
+  margin: 0;
+  color: var(--error);
+  font-size: var(--t-small);
+}
+.run_ctx_heading {
+  font-size: var(--t-small);
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+}
+.run_ctx_heading .muted {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+.run_ctx_messages {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.run_ctx_msg > summary,
+.run_ctx_fold > summary {
+  cursor: pointer;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+.run_ctx_msg > summary:hover,
+.run_ctx_fold > summary:hover {
+  background: var(--ui-overlay-bg-hover);
+}
+.run_ctx_msg > summary::before,
+.run_ctx_fold > summary::before {
+  content: "▸";
+  flex: none;
+  color: var(--text-muted);
+}
+.run_ctx_msg[open] > summary::before,
+.run_ctx_fold[open] > summary::before {
+  content: "▾";
+}
+.run_ctx_fold > summary {
+  font-size: var(--t-small);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.run_ctx_who {
+  flex: none;
+  font-size: var(--t-small);
+  font-weight: 600;
+  color: var(--text-secondary);
+  min-width: 5.5em;
+}
+.run_ctx_who_answer {
+  color: var(--text-primary);
+}
+.run_ctx_first {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+.run_ctx_msg[open] > summary .run_ctx_first {
+  white-space: normal;
+}
+.run_ctx_text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 6px 8px 8px;
+}
+.run_ctx_trigger {
+  border-left: 2px solid var(--pane-border);
+  padding-left: 10px;
+}
+.run_ctx_block + .run_ctx_block {
+  margin-top: 8px;
+}
+.run_ctx_label {
+  font-size: var(--t-small);
+  color: var(--text-secondary);
+  padding: 4px 8px 0;
+}
+.run_ctx_facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 10px;
+  margin: 4px 8px 0;
+  font-size: var(--t-small);
+}
+.run_ctx_facts dt {
+  color: var(--text-secondary);
+}
+.run_ctx_facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.run_ctx_raw {
+  margin: 4px 8px 0;
+  max-height: 40vh;
+  overflow: auto;
+  font-size: var(--t-small);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (pointer: coarse) {
+  .run_ctx_msg > summary,
+  .run_ctx_fold > summary {
+    min-height: 44px;
+  }
+}
+@media (max-width: 479.98px) {
+  .run_ctx_facts {
     grid-template-columns: minmax(0, 1fr);
   }
 }

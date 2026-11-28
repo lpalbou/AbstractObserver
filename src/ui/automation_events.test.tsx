@@ -1,8 +1,8 @@
-// What arrived, above each run's task (UX review 2026-10-25, defect #3). For an automation fed by
-// a feed, a webhook or mail, the page reads each run's `input_data.event` once and the panel shows
-// "Release notes · 1 new item: “Release 0.13” · 14:13" above the task; the raw text the agent
-// received (the "[Trigger …]" header, the framed events, the JSON) sits behind "What the agent
-// received". A schedule's runs are never read.
+// What arrived (UX review 2026-10-25, defect #3). For an automation fed by a feed, a webhook or
+// mail, the page reads each run's `input_data.event` once. Since 2026-11-27 the automation reads as
+// a chat: the run's message is its task alone (the gateway's `task`), and the raw text the agent
+// received (the "[Trigger …]" header, the framed events) is the run's Context, never the thread.
+// A schedule's runs are never read.
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -43,9 +43,9 @@ function summary(trigger: any) {
   };
 }
 
-function setup(trigger: any) {
+function setup(trigger: any, served: { task?: string } = { task: TASK }) {
   const s = summary(trigger);
-  const row = { run_id: "r1", index: 1, attempts: 1, fired_at: "2026-10-25T13:13:22Z", finished_at: "2026-10-25T13:13:40Z", status: "completed", trigger: { source_id: trigger.source_id, summary: "feed.item@1" }, user_turn: RAW, answer: "Three bullets.", notify: null, artifacts: [], waits: [], ledger_url: "/api/gateway/runs/r1/ledger" };
+  const row = { run_id: "r1", index: 1, attempts: 1, fired_at: "2026-10-25T13:13:22Z", finished_at: "2026-10-25T13:13:40Z", status: "completed", trigger: { source_id: trigger.source_id, summary: "feed.item@1" }, user_turn: RAW, ...served, answer: "Three bullets.", notify: null, artifacts: [], waits: [], ledger_url: "/api/gateway/runs/r1/ledger" };
   const definition = { schema_version: 2, revision: 1, title: s.title, controller: { bundle_ref: "c@1", flow_id: "controller" }, target: { workflow_id: "Release-digest@0.0.0:4dee0431", input_data: { prompt: TASK } }, trigger: s.trigger, context: { mode: "growing", growing: {} }, policy: { serial: true, misfire: "coalesce", failure: "continue", retry: { max_attempts: 3, backoff: { initial: "30s", factor: 2, max: "10m" } }, tool_approval: "auto" }, session_id: "s", workspace_root: s.workspace_root, created_at: "2026-10-25T13:00:00Z", archived_at: null };
   const client = {
     listAutomations: vi.fn(async () => ({ items: [s], next_cursor: null })),
@@ -66,7 +66,10 @@ const h = { on_select() {}, on_row_action() {}, on_legacy_action() {}, on_confir
 const html_of = (ctl: AutomationsController) => renderToStaticMarkup(<AutomationDetailView ctl={ctl} host={panel_host} h={h} />).replace(/&#x27;/g, "'");
 
 describe("what arrived, above each run's task", () => {
-  it("reads each run's event once, shows the card, the task alone, and the raw text behind 'What the agent received'", async () => {
+  // Operator 2026-11-27: an automation reads as a chat. The run's user message is the task the
+  // gateway serves for that run (no frame line, no framed events); what the agent received word for
+  // word is the run's Context. The chat has no event card.
+  it("reads each run's event once; the run's message is its task alone; no frame, no framed events, no card", async () => {
     const { ctl, read } = setup({ source_id: "feed.item", source_version: 1, config: { connection_id: "c_feed" } });
     await ctl.refresh();
     await ctl.select("a1");
@@ -75,18 +78,22 @@ describe("what arrived, above each run's task", () => {
     await ctl.load_occurrence_events("a1");
     expect(read).toHaveBeenCalledTimes(1); // once per run
     const html = html_of(ctl);
-    expect(html).toContain('data-event-card="true"');
-    expect(html).toMatch(/<strong class="af-auto-event__source">Release notes<\/strong><span> · 1 new item: “Release 0.13”<\/span>/);
-    expect(html.indexOf('data-event-card="true"')).toBeLessThan(html.indexOf("What the agent received"));
-    expect(html).toContain("<summary>What the agent received</summary>");
-    // The visible turn is the task; the header and the frame are behind the disclosure only.
-    const visible = html.replace(/<details class="af-auto-received"[^]*?<\/details>/g, "");
-    expect(visible).toContain(TASK);
-    expect(visible).not.toContain("[Trigger feed.item@1");
-    expect(visible).not.toContain("boundary 9977");
-    expect(html).toContain("boundary 9977");
+    expect(html).toMatch(new RegExp(`<div class="pc-chat-item pc-chat-item--user">[^]*?${TASK.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+    expect(html).not.toContain("[Trigger feed.item@1");
+    expect(html).not.toContain("boundary 9977");
+    expect(html).not.toContain("What the agent received");
+    expect(html).not.toContain('data-event-card="true"');
     // The header names the trigger by the connection's label.
-    expect(html).toContain('data-fact="trigger">When Release notes has a new item');
+    expect(html).toMatch(/data-fact="trigger">[^]*?<span class="af-auto__chip-text">When Release notes has a new item<\/span>/);
+    set_trigger_vocab({ connections: null, mailboxes: null });
+  });
+
+  it("a gateway that serves no task and no trigger version: the run's message is the user_turn, whole (the frame is never guessed away)", async () => {
+    const { ctl } = setup({ source_id: "feed.item", source_version: 1, config: { connection_id: "c_feed" } }, {});
+    await ctl.refresh();
+    await ctl.select("a1");
+    const html = html_of(ctl);
+    expect(html).toContain("[Trigger feed.item@1 · occurrence 1");
     set_trigger_vocab({ connections: null, mailboxes: null });
   });
 

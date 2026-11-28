@@ -2,6 +2,112 @@
 
 ## [Unreleased]
 
+- **A stopped automation has a Restart button** (operator 2026-11-28: "a user MUST have a way to
+  reactivate it"). In its header the notice says, on two lines, "This automation hit a problem and
+  has not restarted by itself. You can restart it now." and the gateway's sentence about what happened
+  ("It stopped on 7 Nov while starting run #38."), and carries a filled **Restart** (sends `automation.resume`; busy while sent; "Back on. Next run: …" once it is back; the
+  gateway's own sentence if it refuses). Its card in the list shows **Restart** in place of the dimmed
+  Run now, so it can be restarted without opening it. A paused automation with a reason shows **Edit**
+  (at the Flow section when its flow is missing) or **Turn back on**; an archived one **Unarchive**.
+  The raw error is under Details, "Technical details". The Active switch still works. The automations
+  stub serves `failed_detail`, a fact-only `failed_reason` like the gateway's, and `stopAgain(id)`; the hermetic shots script walks both Restart paths
+  and Details (`--only restart`).
+- **An automation reads as a chat.** Its pane is two things: the kit's header card
+  (`AutomationHeaderCard`: the title and its state, then the buttons on their own row, then the
+  automation's settings as chips — Task, Flow, Schedule, Next run, Memory, Model, Tools, Results,
+  Workspaces, Files; clicking one opens the Edit dialog at that section; on a phone the chips are one
+  row you swipe) and panel-chat's `AutomationChat` under it: each run is a message with its task
+  (stamped when it fired; never the "[Trigger …]" line) and the answer (stamped when it finished, with
+  the speaker, copy and files of any chat). The thread opens at the first unseen answer ("New" in its
+  footer), else at the newest run. A run in progress is the card's working state with its live line; a
+  failed run the card's error level; a question or approval the chat's own panel. Under a task: "Run
+  #33 · on schedule" and Context; under an answer: where it was sent (one line, from
+  `GET /runs/{id}/after`) and the message that was sent when it differs from the answer. Earlier runs
+  load from the thread's "Earlier runs (N more)" or by scrolling to the top. "Talk about its latest
+  run" at the bottom opens a discussion of it. No longer drawn: the per-run frame (run line, status
+  badge, Run details with the ledger buttons, "Discuss this run"), the unseen block above the runs,
+  the "After the run" section, and the "what arrived" card above a feed or mail run's task (its words
+  are in the run's Context). On a phone the automation pane keeps a screen's height so its header stays
+  on top while the thread scrolls (the one inner scroll of the page). The stub serves each run's
+  `task`; `scripts/automation_model_edit.shots.mjs` checks the pane (header card first, thread second,
+  no run's words outside a message, no "[Trigger", no storage id, the title on one line, the chips one
+  row on a phone, a chip opening its section). Every chat (discussions too) gets the shared thread's
+  jump buttons ("Go to the beginning" / "Go to the latest") while you scroll. A run whose "where it
+  was sent" cannot be read (a run the gateway no longer has) shows nothing there, never the raw error.
+  Needs the UNPUBLISHED ui-kit 0.9.31 / panel-chat 0.9.16 packs of 2026-11-28.
+- **One message, one header (automations v4).** The Automations page mounts panel-chat's
+  `AutomationPanelWithMarkdown` instead of wiring the kit panel by hand: each run's trigger and answer
+  ARE the shared chat card — the time inside the card (your zone), a speaker on the answer when the
+  gateway has a voice output (the same voice props as a discussion's chat), copy, and the run's files
+  as the card's chips (the PDF the run made, the file its trigger carried; never a storage id). A run
+  in progress is the card's working state with its live line. "After the run" sits under each answer;
+  the run line reads "Run #21 · run by hand" with the Context button on it. The header is the kit's
+  one header: the buttons (Active · Run now or Stop · Edit · Details · Archive), the task, and a row of
+  chips; the **Workspaces** fold above the title is gone — the Workspaces chip (the gateway's one-line
+  summary) opens the chooser in the kit's modal, and **Details** is a button opening the inspection
+  facts. The Context view is panel-chat's (`run_context.tsx` re-exports it under the old names). The
+  list's disclosure header is the kit's fold header (`AfFoldToggle`). Needs the UNPUBLISHED ui-kit
+  0.9.31 / panel-chat 0.9.16 packs of 2026-11-27 late. The stub serves a run's files (a named PDF, the
+  trigger's attachment, three storage offloads), every occurrence's inputs, and the workspaces dry
+  run; `scripts/automation_model_edit.shots.mjs` adds the `x-*` shots and checks (`--only x` for the
+  v4 walk alone).
+
+- **An automation's model can be changed in its Edit form.** An automation keeps the provider and model
+  it was made with; when that model was later removed (operator 2026-11-27: `mlx /
+  Jundot/Qwen3.8-27B-oQ4e-mtp`, deleted from disk), every run failed and the Edit form had no way to
+  pick another one. The Edit form now has a **Model** section after Task (the kit's, ui-kit 0.9.31
+  `modelPickerOptions`): the gateway's providers and models, and a warning when the gateway does not
+  list the saved model. Only a real choice there is saved: the new provider and model go to the
+  automation's target, at both places the run reads them, and nothing else changes; other edits
+  leave the model alone. The read-only Details list the model too. One model
+  transport per gateway connection (`automation_model_picker`), so the form does not re-read the
+  gateway default on every render. The automations stub (`scripts/automations_stub_server.mjs`)
+  answers the model discovery routes and, with `--model-pins`, lists one automation pinned to a model
+  its provider no longer has, one with nothing pinned and one on a provider that lists no models; `scripts/automation_model_edit.shots.mjs`
+  takes the screenshots against it (1440 px and 400 px) and checks the saved change.
+- **Automations wave: failed automations, the live line, the shared Edit dialog.** Needs the
+  UNPUBLISHED ui-kit 0.9.31 and panel-chat 0.9.16 (installed from local packs) and an AbstractGateway
+  with the failed-automation change (`section: "failed"`, `failed_automations_count`, `failed_reason`,
+  `flow_missing`, `current_occurrence.live`, `automation.resume` on a failed automation).
+  - The list uses the kit's groups (`automationGroups`, `AutomationGroupFold`) instead of its own:
+    the main list, then **Failed · N** (open until folded: folding it hides the failed automations),
+    then **Paused · N** (folded until opened). Both folds are remembered across reloads through the
+    kit's storage helper (app key `observer`). The status filter, the Archived switch and the
+    "Automations N" disclosure are unchanged; a status filter draws its rows as one list.
+  - A failed automation enables exactly what its `capabilities` list (Edit, Archive, Discuss, and the
+    Active switch, off and enabled, which sends `automation.resume`); its panel says why it stopped
+    (the kit's failed note).
+  - The Edit form opens in the kit's dialog and offers **Choose per tool**: the page passes the
+    gateway's tool catalog (`GET discovery/tools` through `normalizeToolCatalog`, read at sign-in;
+    an unreadable catalog is logged and the two plain choices remain). The form no longer gets
+    `availableTools`.
+  - ONE refresh timer (`poll_automations`): the open automation is re-read every 3 s while it has a
+    run in progress and the page is visible (`automationRefreshMs`), else the 30 s list poll; a read
+    in flight is never doubled, and opening a running automation cuts a pending 30 s wait. The open
+    automation's summary is now the detail route's (it alone carries the live line).
+  - The automations stub gains `--failed-live` (a failed, a flow-missing, a running automation with
+    60 past runs and a live line, an every-24-hours one; sections and counts; the tool catalog, the
+    flow list and "After the run"); the screenshot script (`scripts/automation_model_edit.shots.mjs`,
+    now into `untracked/automations-wave/shots`) walks the folds, the opening on the newest run, the
+    refresh, "Load earlier runs", the Edit dialog and the saves.
+  - **A run reads as its trigger, then its response, once** (operator 2026-11-27: "you seem to repeat the
+    output"). A run that notified with its whole answer no longer shows the answer twice (the kit's
+    `notifyShown`); a run that sent a different message shows it after its answer, as "The message that
+    was sent". A run in progress is said once, in the panel (the live line, no "Running…" under it) and in
+    its list row ("Run #61 running", no "#61 running" beside it).
+  - **Context of a run.** Each run has one **Context** button (the kit's `onOpenContext`; it replaces "What
+    the agent received"). It opens what the run was given, in the kit's dialog (a full-screen sheet on a
+    phone), read from the occurrence's own run when it opens: `GET runs/{id}/input_data` (the earlier runs
+    carried in: `context.messages` stamped `session_turn`; instructions: `system`, `context.task`; the
+    model and tools) and `GET runs/{id}` (the window's receipt, `session_history`). Top to bottom: one line
+    — "Builds on earlier runs: 72 earlier messages carried in, 90,992 of 100,000 tokens." (the receipt's
+    numbers, never counted here) or "This run starts fresh: no earlier runs were carried in."; the
+    instructions beyond the task, folded; the earlier runs, oldest first, each folded to who said it and its
+    first line; this run's message as the agent received it; folded Details (model, tools) and Raw inputs.
+    `run_context.tsx` (`run_context_view` is pure). The stub serves `runs/{id}/input_data` and `runs/{id}`
+    for a run that builds on 12 earlier messages (a new "Evolution of AI" automation, `CONTEXT_ID`) and for
+    one that starts fresh; the screenshot script adds `w-context-*`.
+
 ## [0.13.1] - 2026-11-14
 
 - Shared chat replies show confirmed question-resolution badges, keep private titles hidden and

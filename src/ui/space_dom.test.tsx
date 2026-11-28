@@ -279,7 +279,11 @@ describe("phones (390 px): one page scroll on every list + detail screen (render
     it(`${name}: the page scrolls, nothing scrolls inside it, the document does not scroll under it`, async () => {
       const r = await measure(screens()[name]);
       expect(r.page_scrolls, "content must be taller than the screen for the check to mean anything").toBe(true);
-      expect(r.inner).toEqual([]);
+      // One exception, on purpose (operator 2026-11-27): an open automation is a chat whose header
+      // card stays at the top while its thread scrolls under it, so its pane keeps a screen's height
+      // and its thread is its own scroll surface. Nothing else scrolls inside the page.
+      if (name === "automations") expect(r.inner.map((s) => s.split(" ")[0])).toEqual(["div.pc-chat-thread"]);
+      else expect(r.inner).toEqual([]);
       expect(r.doc_scrolls).toBe(false);
     }, 60_000);
   }
