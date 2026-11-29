@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-11-29
+
 - **A stopped automation has a Restart button** (operator 2026-11-28: "a user MUST have a way to
   reactivate it"). In its header the notice says, on two lines, "This automation hit a problem and
   has not restarted by itself. You can restart it now." and the gateway's sentence about what happened

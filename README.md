@@ -12,6 +12,12 @@ What it does (implemented in `src/ui/app.tsx` + `src/lib/gateway_client.ts`):
 
 ## What's new
 
+0.14.0 brings automations you can read and edit: an automation reads like a chat (its trigger is the message,
+its result the answer, with a Context view of what each run was given), one header carries its parameters and
+controls, and the shared edit form changes its task, schedule (including a given time of day), model and tools.
+An automation that hit a problem says what happened and can be restarted; AbstractGateway 0.25.0 brings such an
+automation back by itself.
+
 0.13.0 redesigns the Board: lanes share the page width, an empty lane is its header alone, and each card is short,
 with its whole title, one why-now block, its facts and one primary action; every other move is in its ⋯ menu. In
 Done, runs alike in a row are one row ×N, and a failure says why, whole. A **Compact** chip tightens the cards, the
