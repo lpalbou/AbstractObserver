@@ -825,6 +825,10 @@ export function AutomationsPage(props: {
   gateway: GatewayClient;
   active: boolean;
   available: { available: boolean; reason: string };
+  /** Keep the list and the open automation refreshing although `available` is false: the
+   * capability read failed (a busy gateway) and is being retried, which says nothing about the
+   * automations routes. Only the gateway's own "off" (or no Automations API) stops the poll. */
+  keepPolling?: boolean;
   host: PanelHostHandlers;
   h: AutomationsHandlers;
   /** This Observer's own session: its media run holds dictation before a discussion exists. */
@@ -859,9 +863,9 @@ export function AutomationsPage(props: {
   // Spec C: ONE timer, while the page is shown and visible: 3 s while the open automation has a
   // run in progress (its live line), else the 30 s list poll (`poll_automations`).
   useEffect(() => {
-    if (!props.active || !visible || !props.available.available) return;
+    if (!props.active || !visible || !(props.available.available || props.keepPolling)) return;
     return poll_automations(ctl, { visible: () => document.visibilityState !== "hidden" });
-  }, [ctl, props.active, visible, props.available.available]);
+  }, [ctl, props.active, visible, props.available.available, props.keepPolling]);
   const detail = ctl.state.detail;
   // The list's feedback line is brief.
   const notice = ctl.state.notice;

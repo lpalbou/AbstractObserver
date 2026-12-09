@@ -706,6 +706,24 @@ export function automations_capability(discovery: any): { available: boolean; re
   };
 }
 
+export const AUTOMATIONS_SIGN_IN_REASON = "Sign in to a gateway to use automations.";
+export const AUTOMATIONS_CHECKING_REASON = "Checking whether this gateway offers automations…";
+/** Delays between retries of a failed capability read (the last one repeats). */
+export const AUTOMATIONS_CAP_RETRY_MS = [5_000, 15_000, 30_000, 60_000];
+
+/**
+ * What the app shows for automations: "Sign in" only when signed out; while signed in and the
+ * capability is not read yet (the read is in flight or being retried), that it is being checked;
+ * otherwise the capability's own answer.
+ */
+export function automations_availability_shown(
+  connected: boolean,
+  cap: { available: boolean; reason: string } | null,
+): { available: boolean; reason: string } {
+  if (!connected) return { available: false, reason: AUTOMATIONS_SIGN_IN_REASON };
+  return cap ?? { available: false, reason: AUTOMATIONS_CHECKING_REASON };
+}
+
 // --- rows ------------------------------------------------------------------------------
 
 export function is_legacy_summary(s: AutomationSummary): boolean {

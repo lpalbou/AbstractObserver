@@ -26,6 +26,14 @@ Automations need a gateway that advertises the Automations API:
 - "This gateway has the Automations API turned off." (the gateway reports
   `available: false`)
 
+While the page reads the capability (right after you sign in or reload), it says
+"Checking whether this gateway offers automations…". If the gateway does not
+answer in time, it says "Could not read the gateway capabilities: … Trying again
+in N s." and tries again after 5, 15, 30 and then every 60 seconds. The list and
+an open automation keep refreshing meanwhile; **New automation** and
+**Launch → Automate** turn on as soon as the gateway answers.
+"Sign in to a gateway to use automations." means you are signed out.
+
 Schedules created with an older gateway keep working either way (see
 [Legacy schedules](#legacy-schedules)).
 

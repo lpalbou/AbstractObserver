@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-09
+
+- **The Automations page keeps up when the gateway is slow to answer.** When the gateway's
+  capability read times out, the list and an open automation keep refreshing, so an open
+  automation shows its run's real state instead of the state from the last read (such as
+  "Run #N starting" long after the run moved on). The read is retried (after 5, 15, 30 and then
+  every 60 seconds) and the page says "Could not read the gateway capabilities: … Trying again in
+  N s."; **New automation** turns on once it answers. Only a gateway that reports the Automations
+  API off stops the refresh.
+- **"Sign in to a gateway to use automations." only when you are signed out.** Signed in, while
+  the capability is being read, the page says "Checking whether this gateway offers automations…".
+  The capability no longer waits for the runs listing, which can be slow on a large gateway.
+
 ## [0.14.0] - 2026-11-29
 
 - **A stopped automation has a Restart button** (operator 2026-11-28: "a user MUST have a way to

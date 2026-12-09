@@ -12,6 +12,10 @@ What it does (implemented in `src/ui/app.tsx` + `src/lib/gateway_client.ts`):
 
 ## What's new
 
+0.14.1 keeps the Automations page live when the gateway is slow to answer: a capability read that
+times out is retried, so the page never stays frozen on an earlier state, and "Sign in to a gateway
+to use automations." appears only when you are signed out.
+
 0.14.0 brings automations you can read and edit: an automation reads like a chat (its trigger is the message,
 its result the answer, with a Context view of what each run was given), one header carries its parameters and
 controls, and the shared edit form changes its task, schedule (including a given time of day), model and tools.

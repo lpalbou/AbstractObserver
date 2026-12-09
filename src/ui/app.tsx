@@ -62,6 +62,8 @@ import {
   DEFAULT_AUTOMATE_FORM,
   RequestIdMemo,
   automations_capability,
+  automations_availability_shown,
+  AUTOMATIONS_CAP_RETRY_MS,
   automate_preview_trigger,
   build_automate_request_memo,
   my_email_console_url,
@@ -557,11 +559,14 @@ export function App(): React.ReactElement {
   const [automate_submitting, set_automate_submitting] = useState(false);
   const [automate_notes, set_automate_notes] = useState<string[]>([]);
   const automate_request_ids = useRef<RequestIdMemo>(new RequestIdMemo(random_id));
-  /** `capabilities.contracts.common.automations` of the connected gateway. */
-  const [automations_cap, set_automations_cap] = useState<{ available: boolean; reason: string }>({
-    available: false,
-    reason: "Sign in to a gateway to use automations.",
-  });
+  /** `capabilities.contracts.common.automations` of the connected gateway; null while not read
+   * yet (connecting, or the read is being retried). What the app shows is `automations_avail`
+   * below: "Sign in" only when actually signed out. */
+  const [automations_cap, set_automations_cap] = useState<{ available: boolean; reason: string; read_failed?: boolean } | null>(null);
+  /** The current capability read chain (one per discovery): an older chain's late answer or
+   * retry never overrides a newer one. */
+  const automations_cap_chain_ref = useRef(0);
+  const automations_avail = automations_availability_shown(gateway_connected, automations_cap);
   /* Unified top-right cluster (operator directive + plans/unified-top-bar.md):
    * assistant drawer + shared appearance dialog + the ONE disconnect pill.
    * Appearance persistence is the kit's per-app hook (theme/font/header
@@ -1526,6 +1531,30 @@ export function App(): React.ReactElement {
   /** The post-auth half of connecting: discovery over an ALREADY
    * authenticated client (session cookies via the shared modal, or a direct
    * dev bearer). Shared by the modal path and the legacy direct path. */
+  /** Read `capabilities.contracts.common.automations` for this connection (`epoch`): set as soon
+   * as it answers; on a failure (a busy gateway's 30 s timeout) say so and try again after
+   * AUTOMATIONS_CAP_RETRY_MS[attempt] (the last delay repeats) until it answers or the
+   * connection ends. */
+  async function read_automations_capability(client: GatewayClient, epoch: number, chain: number, attempt = 0): Promise<void> {
+    const current = () => epoch === discovery_epoch_ref.current && chain === automations_cap_chain_ref.current;
+    try {
+      const caps = await client.capabilities_once();
+      if (!current()) return;
+      set_automations_cap(automations_capability(caps));
+    } catch (e: any) {
+      if (!current()) return;
+      const delay = AUTOMATIONS_CAP_RETRY_MS[Math.min(attempt, AUTOMATIONS_CAP_RETRY_MS.length - 1)];
+      set_automations_cap({
+        available: false,
+        reason: `Could not read the gateway capabilities: ${String(e?.message || e)}. Trying again in ${Math.round(delay / 1000)} s.`,
+        read_failed: true,
+      });
+      window.setTimeout(() => {
+        if (current()) void read_automations_capability(client, epoch, chain, attempt + 1);
+      }, delay);
+    }
+  }
+
   async function run_discovery(gateway_for_connect: GatewayClient): Promise<void> {
     // CONNECTED-FIRST (operator incident 2026-07-13 02:12: 10-15s pinned on
     // "Connecting…" ON LOCALHOST). Auth is already proven by every caller
@@ -1553,6 +1582,9 @@ export function App(): React.ReactElement {
       .catch(() => {
         if (epoch === discovery_epoch_ref.current) set_code_app(null);
       });
+    // The automations capability lands on its own (never behind the slow runs listing), and a
+    // failed or timed-out read is retried with backoff while this connection lasts.
+    void read_automations_capability(gateway_for_connect, epoch, ++automations_cap_chain_ref.current);
     const [bundles_res, , tools_res, providers_res, caps_res] = await Promise.allSettled([
       gateway_for_connect.list_bundles(),
       refresh_runs(gateway_for_connect),
@@ -1576,11 +1608,6 @@ export function App(): React.ReactElement {
     }
 
     set_runs_filters(caps_res.status === "fulfilled" ? runs_list_filters_of(caps_res.value) : null);
-    set_automations_cap(
-      caps_res.status === "fulfilled"
-        ? automations_capability(caps_res.value)
-        : { available: false, reason: `Could not read the gateway capabilities: ${String((caps_res.reason as any)?.message || caps_res.reason)}` },
-    );
 
     let workflow_count = 0;
     if (bundles_res.status === "fulfilled") {
@@ -1802,6 +1829,8 @@ export function App(): React.ReactElement {
     // Invalidate in-flight discovery/runs fetches BEFORE clearing state so
     // their late results cannot write over the cleared app.
     discovery_epoch_ref.current += 1;
+    automations_cap_chain_ref.current += 1;
+    set_automations_cap(null);
     if (!opts?.keep_session) {
       // Sign out THROUGH the hook's machine (uic c1327: signOut() = server
       // DELETE + fresh probe, so phase/auto-open react to the real state —
@@ -2897,8 +2926,8 @@ export function App(): React.ReactElement {
   async function submit_automate(): Promise<void> {
     set_automate_errors([]);
     set_automate_api_error(null);
-    if (!automations_cap.available) {
-      set_automate_errors([automations_cap.reason]);
+    if (!automations_avail.available) {
+      set_automate_errors([automations_avail.reason]);
       return;
     }
     const built = build_automate_request_memo(
@@ -5393,12 +5422,12 @@ export function App(): React.ReactElement {
                   * with what to do, not a second "Launch" heading. */}
                 <LaunchModeSwitch
                   mode={launch_mode}
-                  automate_available={automations_cap.available}
-                  automate_reason={automations_cap.reason}
+                  automate_available={automations_avail.available}
+                  automate_reason={automations_avail.reason}
                   on_change={set_launch_mode}
                 />
-                {launch_mode === "automate" && !automations_cap.available && gateway_connected ? (
-                  <div className="warn_callout" role="note">{automations_cap.reason}</div>
+                {launch_mode === "automate" && !automations_avail.available && gateway_connected ? (
+                  <div className="warn_callout" role="note">{automations_avail.reason}</div>
                 ) : null}
                 {launch_mode === "automate" && automate_notes.length ? (
                   <div className="help_text" role="note">
@@ -5689,7 +5718,7 @@ export function App(): React.ReactElement {
                         ? "Choose a flow"
                         : input_data_obj === null
                           ? "Inputs contain invalid JSON"
-                          : automate && !automations_cap.available
+                          : automate && !automations_avail.available
                             ? "Automations unavailable on this gateway"
                             : connecting || resuming
                               ? "Attaching to a run…"
@@ -5722,7 +5751,8 @@ export function App(): React.ReactElement {
             ctl={automations_ctl}
             gateway={gateway}
             active={page === "automations" && gateway_connected}
-            available={automations_cap}
+            available={automations_avail}
+            keepPolling={gateway_connected && automations_cap?.read_failed === true}
             h={automations_handlers}
             voice_session_id={start_session_id}
             workspace_request={workspace_request}

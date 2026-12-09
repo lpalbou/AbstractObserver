@@ -59,6 +59,14 @@ In dev, AbstractObserver automatically unregisters service workers on load (see 
 
 ## Automations
 
+### The Automations page says "Could not read the gateway capabilities … the gateway is busy"
+The gateway did not answer the capability read within 30 seconds (it is busy,
+for example right after it restarted). The page tries again by itself (after 5,
+15, 30 and then every 60 seconds). The list and an open automation keep
+refreshing meanwhile; creating an automation waits until the gateway answers.
+Reloading the page also reads it again. "Checking whether this gateway offers automations…"
+is the same read in progress.
+
 ### Launch → Automate and the Automations page say the API is unavailable
 "This gateway does not advertise the Automations API" means
 `GET /api/gateway/discovery/capabilities` has no
