@@ -34,27 +34,49 @@
   justify-content: center;
 }
 
-/* An automation as a chat: the header card stays at the top, the thread scrolls under it (the
- * thread is its own scroll surface, as in a discussion). */
+/* An automation as a chat: panel-chat's AutomationView fills the pane, the header card above and the
+ * runs below as the pane's one scroll surface (the view itself turns the header into one row with
+ * Controls when the full card would leave the runs less than most of the height). */
 .auto_detail_chat {
   overflow: hidden;
 }
-.auto_detail_chat > .pc-workflow-chat {
+.auto_detail_chat > .pc-automation-view {
   flex: 1 1 auto;
   min-height: 0;
+}
+.auto_detail_chat .pc-automation-view > .pc-workflow-chat {
   border: 1px solid var(--ui-border-1);
   border-radius: var(--radius-lg, 10px);
   overflow: hidden;
 }
 @media (max-width: 1023.98px) {
-  /* The page stacks into one scroll (space.css), but a chat is its own scroll surface: the
-   * automation pane keeps a screen's height, its header card on top, its thread scrolling under it
-   * (as the thread of a discussion would in a pane of its own). */
-  .page.auto_page > .pane.auto_detail.auto_detail_chat {
+  /* The page stacks into one scroll (space.css), but a chat is its own scroll surface (the kit's
+   * jump buttons follow the thread's scroll, never the page's): the automation pane and a
+   * discussion's pane keep a screen's height (never more: a phone on its side), their header on
+   * top, the thread scrolling under it. */
+  .page.auto_page > .pane.auto_detail.auto_detail_chat,
+  .page.auto_page > .pane.auto_detail.auto_discussion {
     flex: 0 0 auto;
     height: calc(100dvh - 72px);
-    min-height: 420px;
+    min-height: min(420px, calc(100dvh - 72px));
     overflow: hidden;
+  }
+}
+@media (max-height: 500px) {
+  /* A phone on its side: the pane takes the whole screen under the app bar (the page scrolls to it),
+   * so the runs keep most of it under the view's one-row header and the message box. */
+  .page.auto_page > .pane.auto_detail.auto_detail_chat,
+  .page.auto_page > .pane.auto_detail.auto_discussion {
+    height: calc(var(--vv-height, var(--vh-full, 100dvh)) - var(--shell-header-h, 44px));
+    min-height: 0;
+    padding-block: 0;
+  }
+  /* Less air around the view's one-row header and the message box: the room goes to the runs. */
+  .auto_detail_chat .pc-automation-view__top {
+    padding-top: 4px;
+  }
+  .auto_detail_chat .pc-workflow-chat__composer {
+    padding-block: 6px;
   }
 }
 
@@ -351,12 +373,10 @@
   min-height: 0;
 }
 
-.auto_detail > .pc-ws,
 .auto_discussion > .pc-ws {
   margin: 0 0 12px;
 }
 
-.auto_discussion > .af-workflow-chat,
 .auto_discussion > section:last-child {
   flex: 1;
   min-height: 0;

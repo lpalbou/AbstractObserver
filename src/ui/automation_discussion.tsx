@@ -30,6 +30,7 @@ import { Icon, gatewayApiPath, type DiscussResponse } from "@abstractframework/u
 
 import type { GatewayClient } from "../lib/gateway_client";
 import { VoiceDictate, use_observer_voice, use_read_aloud, use_voice_defaults, use_voice_prefs } from "./observer_voice";
+import type { ShowErrors } from "./show_errors";
 
 export const OBSERVER_CLIENT_ID = "abstractobserver";
 
@@ -66,6 +67,8 @@ export type OpenDiscussion = {
   occurrence_index: number;
   /** Set once the fork exists (the gateway's answer to `/discuss`). */
   session?: DiscussResponse;
+  /** Words to put in the message box when it opens (a message that could not be sent, reopened). */
+  initial_draft?: string;
 };
 
 const TERMINAL = new Set(["completed", "failed", "cancelled"]);
@@ -79,11 +82,13 @@ export function AutomationDiscussion(props: {
   connected: boolean;
   /** The session whose media run holds dictation until the discussion's own session exists. */
   voice_session_id?: string;
+  /** Earlier errors shown (the app's one choice); absent = the kit's own, hidden. */
+  show_errors?: ShowErrors;
 }): React.ReactElement {
   const { gateway, discussion } = props;
   const transport = useMemo(() => observer_workflow_transport(gateway), [gateway]);
   const [run_id, set_run_id] = useState<string>(discussion.session?.run_id || "");
-  const [draft, set_draft] = useState("");
+  const [draft, set_draft] = useState(discussion.initial_draft ?? "");
   const [starting, set_starting] = useState(false);
   const [files, set_files] = useState<"" | "own" | "mounted">("");
   const { controller, snapshot } = useWorkflowSession({ transport, runId: run_id, enabled: props.connected, clientId: OBSERVER_CLIENT_ID });
@@ -128,7 +133,8 @@ export function AutomationDiscussion(props: {
         const next = await gateway.start_run(target.flow_id, { prompt }, { bundle_id: target.bundle_id, session_id: session.session_id });
         set_run_id(next);
       }
-      set_draft("");
+      // Only while the box still holds these words (a Retry never erases what was typed since).
+      set_draft((cur) => (cur.trim() === prompt ? "" : cur));
     } finally {
       set_starting(false);
     }
@@ -170,6 +176,9 @@ export function AutomationDiscussion(props: {
       ) : null}
       <WorkflowChat
         header={header}
+        // The conversation: the fork's session once it exists, else the draft of a fork at run N.
+        conversationKey={session?.session_id || `fork:${discussion.automation_id}:${discussion.occurrence_index}`}
+        {...(props.show_errors ? { showErrors: props.show_errors.show, onShowErrorsChange: props.show_errors.on_change } : {})}
         messages={snapshot.messages}
         draft={draft}
         onDraftChange={set_draft}

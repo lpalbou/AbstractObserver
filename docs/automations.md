@@ -396,6 +396,14 @@ Occurrences are quiet unless they need you:
 | Waiting | **Waiting for you**, with the wait in place (see below) |
 | Running | **Running**, "Running…" instead of an answer |
 
+A failed run that is not the newest is hidden with its task behind one line
+at the top of the chat, **28 failed runs hidden, 12 new · Show** (panel-chat
+0.9.17); **Show** brings them back. The choice is one for the Observer (every
+chat), remembered per account in this browser, hidden until you choose. Hidden
+runs you had not seen count as seen once that line has been on screen. Every
+chat has two round buttons at the bottom right while you scroll, to go to its
+beginning or end.
+
 A **Needs attention** section above the timeline lists the notifications,
 failures and waits you have not seen yet. Opening an automation marks the
 items it displays as seen (`POST /api/gateway/automations/{id}/seen` with the

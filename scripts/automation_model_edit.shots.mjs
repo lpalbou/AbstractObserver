@@ -230,6 +230,20 @@ async function closeEdit(page) {
   await page.waitForTimeout(200);
 }
 
+/**
+ * The automation's header card, shown: panel-chat's AutomationView turns it into one row with
+ * Controls when the full card would leave the runs less than most of the height (a short window);
+ * Controls opens it over the runs. Every step that clicks Run now, Edit, Details, Archive, a chip or
+ * the notice opens it first.
+ */
+async function openHeader(page) {
+  await page.locator(".auto_detail_chat .pc-chat-thread").waitFor({ timeout: 10000 });
+  await page.waitForTimeout(150);
+  const toggle = page.locator('.auto_detail_chat .pc-automation-view[data-header="compact"] [data-action="toggle-header"]');
+  if ((await toggle.count()) && (await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  await page.locator(".auto_detail_chat .af-auto-headcard").waitFor({ timeout: 10000 });
+}
+
 /** Opens a fold of the list ("failed" | "paused") when it is folded. */
 async function openFold(page, group) {
   const t = page.locator(`[data-action="fold-${group}"]`).first();
@@ -348,7 +362,9 @@ async function rowPlace(page, runId) {
 async function viewChecks(page, vp, label) {
   const v = await page.evaluate(() => {
     const pane = document.querySelector(".auto_detail_chat");
-    const kids = pane ? [...pane.children] : [];
+    // panel-chat's AutomationView: its top (the header card) first, the runs second.
+    const view = pane?.querySelector(".pc-automation-view");
+    const kids = view ? [...view.children] : [];
     const cards = [...(pane?.querySelectorAll(".pc-chat-item, .pc-chat-hint") || [])];
     // Each card's longest line of words (a paragraph's text is the same in the markdown it came from).
     const words = cards
@@ -373,7 +389,7 @@ async function viewChecks(page, vp, label) {
       title_lines: title ? Math.round(title.getBoundingClientRect().height / lh) : 0,
     };
   });
-  check(vp.name, `${label}: the pane's first child is the header card, its second the thread`, /\baf-auto-headcard\b/.test(v.first) && /\bpc-workflow-chat\b/.test(v.second), { first: v.first, second: v.second });
+  check(vp.name, `${label}: the view's top holds the header card, its second child is the thread`, /\bpc-automation-view__top\b/.test(v.first) && /\bpc-workflow-chat\b/.test(v.second), { first: v.first, second: v.second });
   check(vp.name, `${label}: no run's words outside a chat message card`, v.leaked.length === 0, v.leaked);
   check(vp.name, `${label}: no text on the page starts with "[Trigger"`, v.starts.length === 0, v.starts);
   check(vp.name, `${label}: no run frame, unseen block, After the run or Discuss`, v.frames === 0, v.frames);
@@ -627,6 +643,7 @@ async function restartWalk(page, vp, stub) {
   // The header notice's Restart.
   await stopped();
   await row(page, FAILED_ID).locator(".auto_row_main").click();
+  await openHeader(page);
   const notice = page.locator('.auto_detail header [data-fact="failed"]');
   const restart = notice.locator('[data-action="notice-restart"]');
   await restart.waitFor({ timeout: 10000 });
@@ -662,6 +679,7 @@ async function restartWalk(page, vp, stub) {
   // Details: the raw error under Technical details.
   await stopped();
   await row(page, FAILED_ID).locator(".auto_row_main").click();
+  await openHeader(page);
   await page.locator('.auto_detail header [data-action="details"]').click();
   const tech = page.locator('[data-fact="failed_detail"]');
   await tech.waitFor({ timeout: 5000 });
@@ -691,6 +709,7 @@ async function xWalk(page, vp, stub) {
   const run7 = stubRunId(CONTEXT_ID, CONTEXT_RUNS);
   await row(page, CONTEXT_ID).locator(".auto_row_main").click();
   await occ(page, run7).waitFor({ timeout: 10000 });
+  await openHeader(page);
   const head = page.locator(".auto_detail header.af-auto__head");
   await head.waitFor({ timeout: 10000 });
   await viewChecks(page, vp, "x context automation");
@@ -753,6 +772,7 @@ async function xWalk(page, vp, stub) {
   await shot(page, vp, "x-chip-edit");
   await closeEdit(page);
   // Details: the kit's modal with the inspection facts.
+  await openHeader(page);
   await head.locator('[data-action="details"]').click();
   const det = page.locator(".af-modal.af-auto__details-dialog");
   await det.waitFor({ timeout: 5000 });
@@ -819,6 +839,7 @@ async function xWalk(page, vp, stub) {
     in_footer: Boolean(ans.querySelector(".pc-chat-footer .af-auto-live")),
     lines: document.querySelectorAll(".auto_detail .af-auto-live").length,
   }));
+  await openHeader(page);
   r.live_bar = await page.locator(".auto_detail header.af-auto__head .af-auto__controls [data-action]").evaluateAll((els) => els.map((e) => e.getAttribute("data-action")));
   check(vp.name, "x live: the card's working state, the live line in its footer, once", r.live.live_card && r.live.dots && r.live.in_footer && r.live.lines === 1, r.live);
   check(vp.name, "x live: ONE Stop button in the header (no Run now)", r.live_bar.filter((a) => a === "stop_current").length === 1 && !r.live_bar.includes("run_now"), r.live_bar);
@@ -1093,6 +1114,7 @@ try {
 
       // (a) Details, Model row (read-only; the Edit form closed).
       await row(page, MODEL_PINNED_ID).locator(".auto_row_main").click();
+      await openHeader(page);
       await page.locator('.auto_detail [data-action="details"]').first().click();
       await page.locator(".af-modal.af-auto__details-dialog").waitFor({ timeout: 10000 });
       const dd = page.locator('.af-auto__details-dialog dd[data-def="model"]').first();

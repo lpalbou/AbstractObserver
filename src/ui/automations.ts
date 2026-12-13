@@ -582,6 +582,30 @@ export class RequestIdMemo {
   }
 }
 
+/**
+ * "Talk about its latest run" (panel-chat `AutomationChat.onTalk`): the words not sent yet keep the
+ * run they were written for and their first request id, so a Retry (the same words) forks that run
+ * once, even when the first attempt reached the gateway (`request_id` is the gateway's idempotency
+ * key), and never a newer run. `done` forgets them once they went.
+ */
+export class TalkAttempts {
+  private readonly held = new Map<string, { index: number; request_id: string }>();
+  constructor(private readonly mint: () => string) {}
+  /** `scope`: where the words go (the automation for a talk; the automation and its run for a fork). */
+  attempt(scope: string, index: number, text: string): { key: string; index: number; request_id: string } {
+    const key = JSON.stringify([scope, text.trim()]);
+    let first = this.held.get(key);
+    if (!first) {
+      first = { index, request_id: this.mint() };
+      this.held.set(key, first);
+    }
+    return { key, ...first };
+  }
+  done(key: string): void {
+    this.held.delete(key);
+  }
+}
+
 /** Build with a memoized request id (the id is excluded from the memo key). */
 export function build_automate_request_memo(
   form: AutomateForm,

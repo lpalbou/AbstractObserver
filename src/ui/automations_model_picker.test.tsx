@@ -18,14 +18,14 @@ import { AutomationsController, INITIAL_AUTOMATIONS_STATE, observer_automations_
 import { AutomationsPage, automation_model_picker, automation_panel_props, type AutomationsHandlers, type PanelHostHandlers } from "./automations_page";
 
 // What the page hands the header card (whose Edit dialog holds the Model section), render after
-// render (operator 2026-11-27: the page mounts the kit's AutomationHeaderCard above the chat).
+// render: the page mounts panel-chat's AutomationView, whose `header` is the card's props.
 const handed = vi.hoisted(() => [] as unknown[]);
-vi.mock("@abstractframework/ui-kit", async (importOriginal) => {
-  const kit = await importOriginal<typeof import("@abstractframework/ui-kit")>();
+vi.mock("@abstractframework/panel-chat", async (importOriginal) => {
+  const chat = await importOriginal<typeof import("@abstractframework/panel-chat")>();
   return {
-    ...kit,
-    AutomationHeaderCard: (p: { modelPickerOptions?: unknown }) => {
-      handed.push(p.modelPickerOptions);
+    ...chat,
+    AutomationView: (p: { header: { modelPickerOptions?: unknown } }) => {
+      handed.push(p.header.modelPickerOptions);
       return null;
     },
   };

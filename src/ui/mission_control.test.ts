@@ -1658,7 +1658,7 @@ describe("render cost in a browser (operator 2026-10-15: 'and slow')", () => {
     });
     const outputs = (Array.isArray(out) ? out : [out]).flatMap((o: any) => o.output || []);
     bundle = outputs.find((o: any) => o.type === "chunk").code;
-    browser = await chromium.launch();
+    browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined });
   }, 180_000);
   afterAll(async () => {
     await browser?.close();

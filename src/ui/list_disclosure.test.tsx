@@ -196,6 +196,12 @@ describe("phone space CSS (space.css)", () => {
     expect(md).toMatch(/\.page\.auto_page > \.pane\s*\{\s*flex:\s*0 0 auto;/);
   });
 
+  it("below 1024 px: an automation's chat and a discussion keep a screen's height, their thread scrolling (not the page)", () => {
+    expect(read("./automations.css")).toMatch(
+      /@media \(max-width: 1023\.98px\)\s*\{[^}]*\.page\.auto_page > \.pane\.auto_detail\.auto_detail_chat,\s*\.page\.auto_page > \.pane\.auto_detail\.auto_discussion\s*\{[^}]*height:\s*calc\(100dvh - 72px\);[^}]*overflow:\s*hidden;/,
+    );
+  });
+
   it("below 1024 px: panes and automation cards are flat sections with hairlines", () => {
     const md = media_block("(max-width: 1023.98px)");
     expect(md).toMatch(/\.page\.auto_page > \.pane,[^{]*\{\s*background:\s*none;\s*border:\s*0;/);
@@ -211,6 +217,8 @@ describe("phone space CSS (space.css)", () => {
     expect(sm).toMatch(/\.observe_page \.observatory_sidebar\.pane\s*\{[^}]*overflow:\s*visible;/);
     expect(sm).toMatch(/\.observe_page \.run_tree\s*\{\s*overflow:\s*visible;/);
     expect(sm).toMatch(/\.observe_page \.observe_viewer_full \.log_scroll,[^{]*\{\s*overflow:\s*visible;/);
+    // Except the Ask tab: a chat is its own scroll surface (the kit's jump buttons follow the thread).
+    expect(sm).toMatch(/\.observe_page \.observe_viewer_full \.ask_tab\.log_scroll\s*\{[^}]*height:\s*calc\([^}]*overflow:\s*auto;/);
     expect(sm).toMatch(/\.mc_page \.mc_column_cards\s*\{\s*max-height:\s*none;\s*overflow:\s*visible;/);
   });
 

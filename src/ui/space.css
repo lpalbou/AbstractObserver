@@ -426,6 +426,17 @@
     flex: 0 0 auto;
   }
 
+  /* Except the Ask tab: a chat is its own scroll surface (the kit's jump buttons follow the
+   * thread, never the page). It keeps a screen's height, its header and composer on it, the
+   * thread scrolling between them; the tab itself scrolls only when its open "History & export"
+   * leaves the thread less than its minimum. */
+  .observe_page .observe_viewer_full .ask_tab.log_scroll {
+    flex: 0 0 auto;
+    height: calc(var(--vv-height, var(--vh-full, 100vh)) - var(--shell-header-h) - 12px);
+    min-height: 420px;
+    overflow: auto;
+  }
+
   /* Board: columns are flat sections (cards stay the one card level), and
    * the columns do not scroll inside the page. */
   .mc_page .mc_board {
@@ -644,4 +655,29 @@
  * Automate). Kit fix pending (COORD); contained here. */
 .af-switch-wrap {
   position: relative;
+}
+
+/* After the phone rules above (a phone on its side can be narrower than 768 px too). */
+@media (max-height: 500px) {
+  /* A phone on its side: the Ask tab flows in the page scroll (its header and History & export
+   * scroll away); its thread and message box fill one screen, the box starting at one line, so the
+   * thread keeps most of the height and nothing scrolls inside the tab but the thread. */
+  .observe_page .observe_viewer_full:has(.ask_tab) {
+    height: auto;
+  }
+  .observe_page .observe_viewer_full .ask_tab.log_scroll {
+    flex: 0 0 auto;
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+  }
+  .observe_page .ask_tab .chat_messages {
+    flex: none;
+    min-height: 0;
+    height: calc(var(--vv-height, var(--vh-full, 100vh)) - var(--shell-header-h, 44px) - 135px);
+    padding: 6px;
+  }
+  .observe_page .ask_tab .pc-composer__textarea {
+    min-height: calc(1.35em + 22px);
+  }
 }

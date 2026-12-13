@@ -35,7 +35,7 @@ describe("Board entity cards in a browser (ui-kit EntityCard, compact)", () => {
     const kit = readFileSync(new URL("../../node_modules/@abstractframework/ui-kit/src/theme.css", import.meta.url), "utf8");
     if (!kit.includes(".af-entity-card")) throw new Error("the installed ui-kit has no EntityCard styles (needs ui-kit >= 0.9.17)");
     css = kit + "\n" + outputs.filter((o: any) => o.type === "asset" && String(o.fileName).endsWith(".css")).map((o: any) => String(o.source)).join("\n");
-    browser = await chromium.launch();
+    browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined });
   }, 180_000);
   afterAll(async () => {
     await browser?.close();

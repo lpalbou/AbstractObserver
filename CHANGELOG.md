@@ -2,6 +2,52 @@
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-14
+
+Built on `@abstractframework/panel-chat` 0.9.18 and `@abstractframework/ui-kit` 0.9.33.
+
+- **Earlier failed runs and errors are hidden, with one line to show them** (operator 2026-12-13:
+  "by default, we should hide the errors with a toggle to show/hide them"). In an automation's chat
+  and in a discussion, a failed run that is not the newest is folded with its task into one line at
+  the top, "28 failed runs hidden, 12 new · Show"; Show brings them back, Hide folds them again. The
+  choice is one for the Observer, remembered per account (gateway and signed-in user) in this
+  browser, hidden until you choose. Hidden runs you had not seen count as seen once that line has
+  been on screen.
+- **A question that could not be sent stays in the chat, with Retry.** In "Ask about this run", a
+  question the gateway refused stays your message, "Not sent" with the gateway's reason; **Retry**
+  asks it once more (it moves to the end, its answer after it), **Edit** puts it back in the box,
+  **Delete** removes it. The red "(error: …)" message and the error banner above the chat are gone;
+  a refused question is never sent back to the model as history, nor saved or exported with the
+  discussion; **Edit** adds its words after what you typed. A discussion and an automation's chat do
+  the same (panel-chat's `WorkflowChat`) while you stay on them: switching automations keeps it,
+  opening a discussion or another page does not.
+- **Jump to the beginning or the end of every chat** (an automation's runs, a discussion, "Ask about
+  this run", the Docs drawer): two round buttons at the bottom right while you scroll. Below
+  1024 px a discussion keeps a screen's height like an automation's chat, and below 768 px the
+  Ask tab does too, so the thread (not the page) scrolls and the buttons show at every width.
+- **An automation's runs keep most of the height.** Its page is panel-chat's `AutomationView`: the
+  header card above, the runs below keeping at least 55% of the pane; when the full card would leave
+  them less (a laptop at 650 px, a phone on its side) the header is one row with **Controls**, which
+  opens the card over the runs, and on a short pane the settings are one row you swipe and the message
+  box starts at one line. The automation pane and a discussion's pane never grow taller than the
+  screen; on a phone on its side they take the whole screen under the app bar. The Ask tab never scrolls around its thread at 650 px (its message box starts at two lines);
+  on a phone on its side its header scrolls away with the page and the chat fills the screen.
+- **Retry sends the same request.** Retry on "Talk about its latest run", and on a discussion's first
+  message, asks the run the words were written for with the first attempt's request id (an attempt
+  that reached the gateway is not forked twice). A successful send empties the message box only if it
+  still holds those words.
+- **Leaving a run keeps its questions.** In "Ask about this run", questions not sent, and a reply or
+  refusal that arrives while you look at another run, come back when you open that run again (until
+  another account signs in). On the Automations page, a message refused after you closed its
+  discussion or left the page is shown there, once per message, with your words, **Open it** (the
+  discussion reopens with them in the box) and **Dismiss**; it goes once the same words are sent. A
+  message refused while you were still on its discussion or automation is not kept after you leave.
+- **Each discussion forks the run it says.** The same words at another run fork that run, and a fork
+  that answers after you closed its discussion never attaches to another one.
+- **A folder opens in a dialog** ("Automation files", a run's files), so the automation's header
+  keeps its size; a message not sent and a failed speaker show under the thread, in view even when
+  the header is one row.
+
 ## [0.14.1] - 2026-12-09
 
 - **The Automations page keeps up when the gateway is slow to answer.** When the gateway's

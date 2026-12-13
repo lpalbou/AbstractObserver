@@ -996,14 +996,28 @@
   margin-bottom: 4px;
 }
 
+/* The frame of the Ask chat; the thread inside it is the one scroll surface (the kit's jump
+ * buttons follow the thread's own scroll). Its minimum leaves a laptop at 650 px no scroll around
+ * the thread. */
 .observe_page .chat_messages {
   flex: 1 1 auto;
-  min-height: 220px;
+  min-height: 160px;
   border: 1px solid var(--pane-border);
   border-radius: 12px;
   background: var(--canvas);
   padding: 12px;
-  overflow-y: auto;
+  overflow: hidden;
+}
+
+.observe_page .chat_messages > .pc-chat-thread {
+  flex: 1 1 auto;
+  min-height: 0;
+  /* The frame's background behind the kit's bands (the errors line; the jump buttons' band on a
+   * narrow thread, which reads the surface token rather than --pc-thread-bg). */
+  --pc-thread-bg: var(--canvas);
+}
+.observe_page .chat_messages .pc-chat-jump::before {
+  background: var(--canvas);
 }
 
 .observe_page .chat_empty_hint {
