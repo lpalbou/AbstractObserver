@@ -55,6 +55,7 @@ import { LANE_ORDER, board_card, build_board, split_board_rows } from "./mission
 import { extract_tool_calls_from_wait } from "../lib/runtime_extractors";
 import { build_run_tree_sections } from "./run_tree";
 import { build_runtime_activity_views, count_runtime_activity_queues } from "./runtime_activity";
+import type { ShowErrors } from "./show_errors";
 
 const NOW = Date.parse("2026-09-27T07:10:00Z");
 const LIST = loadFixture("list");
@@ -129,8 +130,8 @@ function list_html(): string {
   return unescape(renderToStaticMarkup(<AutomationsListView state={ctl.state} available={{ available: true, reason: "" }} h={noop_handlers} />));
 }
 
-function detail_html(): string {
-  return unescape(renderToStaticMarkup(<AutomationDetailView ctl={ctl} host={host_handlers} h={noop_handlers} />));
+function detail_html(show_errors?: ShowErrors): string {
+  return unescape(renderToStaticMarkup(<AutomationDetailView ctl={ctl} host={host_handlers} h={noop_handlers} {...(show_errors ? { show_errors } : {})} />));
 }
 
 function summary_of(id: string): AutomationSummary {
@@ -423,7 +424,19 @@ describe("Automations page", () => {
     expect(requests_since(before).map((r) => r.path)).toContain(`/api/gateway/automations/${INBOX_ID}/occurrences?cursor=p2&limit=50`);
     while (ctl.state.detail!.next_cursor) await ctl.load_more();
     expect(ctl.state.detail!.occurrences).toHaveLength(OCC.items.length);
-    const html = detail_html();
+    const failed = OCC.items.find((o: any) => o.status === "failed");
+    expect(failed.failure, "fixture carries the failure field").toBeTruthy();
+    // By default an earlier failed run (#5, not the newest) is hidden with its task behind the
+    // kit's one line; the app's choice (show_errors, per account) shows it.
+    const hidden = detail_html();
+    // The page is panel-chat's AutomationView: the header card on top, the runs as the one scroll surface.
+    expect(hidden).toMatch(/<div class="pc-automation-view"[^>]*data-header="full"/);
+    expect(hidden.indexOf("pc-automation-view__top")).toBeLessThan(hidden.indexOf("pc-chat-thread"));
+    expect(hidden).toContain('class="pc-chat-errors" data-errors="hidden"');
+    expect(hidden).toMatch(/1 failed run hidden/);
+    expect(run_cards(hidden, failed.run_id).task).toBe("");
+    const html = detail_html({ show: true, on_change: () => undefined });
+    expect(html).toContain('class="pc-chat-errors" data-errors="shown"');
     // Every run's task is a user message of the shared chat, rendered as the chat renders it.
     for (const o of OCC.items) {
       const { task } = run_cards(html, o.run_id);
@@ -431,8 +444,6 @@ describe("Automations page", () => {
       expect(task).toContain('class="pc-chat-item pc-chat-item--user"');
       expect(task).toContain(unescape(renderToStaticMarkup(renderAutomationText(automationRunTask(o).text))));
     }
-    const failed = OCC.items.find((o: any) => o.status === "failed");
-    expect(failed.failure, "fixture carries the failure field").toBeTruthy();
     expect(run_cards(html, failed.run_id).answer).toContain("pc-chat-item--error");
     const waiting = OCC.items.find((o: any) => o.waits.length);
     expect(html).toContain(waiting.waits[0].prompt); // the thread's question panel

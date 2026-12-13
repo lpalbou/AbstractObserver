@@ -179,7 +179,7 @@ describe("the automation's folder in a web app: browse, open, download through t
     expect(tabOpenPlan("image/svg+xml")).toEqual({ mode: "open", type: "text/plain;charset=utf-8" });
   });
 
-  it("the header's Files chip opens the kit browser for that run, under the header card, above the thread", () => {
+  it("the header's Files chip asks the page to open that run's folder; the page's notes show under the thread, out of the header", () => {
     const s = summary();
     const ctl = { state: { selected_id: "a1", busy: false, trigger_sources: [], detail: { automation_id: "a1", summary: s, occurrences: [], next_cursor: null } } } as any;
     const opened: string[] = [];
@@ -187,9 +187,13 @@ describe("the automation's folder in a web app: browse, open, download through t
     const p = automation_panel_props(ctl, host)!;
     p.onOpenWorkspace!("a1");
     expect(opened).toEqual(["a1"]);
-    const html = renderToStaticMarkup(<AutomationDetailView ctl={ctl} host={host} h={{} as AutomationsHandlers} browser={<div data-probe="browser" />} />);
-    expect(html.indexOf('data-probe="browser"')).toBeGreaterThan(html.indexOf("af-auto-headcard"));
-    expect(html.indexOf('data-probe="browser"')).toBeLessThan(html.indexOf("pc-automation-chat"));
+    // A lost message or a failed speaker needs the person: under the thread (the chat's footer), never
+    // in the view's top, which a one-row header folds behind Controls.
+    const html = renderToStaticMarkup(<AutomationDetailView ctl={ctl} host={host} h={{} as AutomationsHandlers} notice={<div data-probe="note" />} />);
+    const top = html.slice(html.indexOf("pc-automation-view__top"), html.indexOf("pc-automation-chat"));
+    expect(top).not.toContain('data-probe="note"');
+    expect(html.indexOf('data-probe="note"')).toBeGreaterThan(html.indexOf("pc-chat-thread"));
+    expect(html.slice(html.indexOf("pc-workflow-chat__footer"))).toContain('data-probe="note"');
     // The kit panel shows its folder control only when the host can open it.
     expect(renderToStaticMarkup(<AutomationDetailView ctl={ctl} host={host} h={{} as AutomationsHandlers} />)).toContain('data-action="open-workspace"');
     // The runs read as the shared chat cards (panel-chat ChatMessageCard).

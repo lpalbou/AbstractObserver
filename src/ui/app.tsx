@@ -45,7 +45,9 @@ import {
 import { kit_tool_call, kit_tool_calls } from "./tool_call_words";
 import { AppAssistantDrawer } from "./app_assistant";
 import { use_nav_drawer } from "./nav_drawer";
-import { RunChatReplayNote, run_chat_history, type RunChatHistoryReport } from "./run_chat";
+import { show_errors_scope, use_show_errors } from "./show_errors";
+import { kept_words_dropped, type LostSend } from "./lost_send";
+import { RunChatReplayNote, run_chat_answered, run_chat_asking, run_chat_edit_draft, run_chat_refused, run_chat_sent_messages, run_chat_stash, type RunChatHistoryReport, type RunChatRow } from "./run_chat";
 import { REVEAL_PATH, run_hash, run_id_from_location, run_link_missing_message } from "../lib/app_paths";
 import { parse_run_view_hash, run_facts, run_facts_line, run_view_hash, type RunViewState } from "./run_steps";
 import { RunOutcome, RunStepsView } from "./run_steps_view";
@@ -680,15 +682,22 @@ export function App(): React.ReactElement {
   const agent_facts_seq = useRef(0);
 
   const [chat_input, set_chat_input] = useState<string>("");
-  const [chat_error, set_chat_error] = useState<string>("");
   const [chat_voice_error, set_chat_voice_error] = useState<string>("");
   const [chat_sending, set_chat_sending] = useState<boolean>(false);
   const [chat_export_state, set_chat_export_state] = useState<"idle" | "copied" | "failed">("idle");
-  // `local_error`: the chat's own "(error: …)" card, never sent back to the model (run_chat_history).
-  const [chat_messages, set_chat_messages] = useState<Array<{ id: string; role: "user" | "assistant"; content: string; ts: string; local_error?: boolean }>>([]);
+  // A question the gateway refused stays in the chat as "Not sent" (`unsent`, panel-chat), with Retry.
+  const [chat_messages, set_chat_messages] = useState<RunChatRow[]>([]);
   /** The gateway's history-window receipt for the latest answer (shown when older messages were not replayed). */
   const [chat_replay_history, set_chat_replay_history] = useState<RunChatHistoryReport | null>(null);
   const chat_input_ref = useRef<HTMLTextAreaElement | null>(null);
+  /** What a run's Ask chat keeps while the person looks at another run: its questions not sent, and
+   * a reply (or refusal) that arrived meanwhile; they come back when the run is opened. Dropped with
+   * the account. */
+  const left_chat_ref = useRef(new Map<string, RunChatRow[]>());
+  /** The run the Ask chat shows now (a reply may arrive after the person opened another), and its rows. */
+  const chat_run_ref = useRef("");
+  const chat_rows_ref = useRef<RunChatRow[]>([]);
+  chat_rows_ref.current = chat_messages;
   const [chat_thread_saving, set_chat_thread_saving] = useState(false);
   const [chat_thread_save_error, set_chat_thread_save_error] = useState<string>("");
   const [chat_thread_last_saved_at, set_chat_thread_last_saved_at] = useState<string>("");
@@ -713,20 +722,22 @@ export function App(): React.ReactElement {
   const [saved_chat_thread_loading, set_saved_chat_thread_loading] = useState(false);
   const [saved_chat_thread_load_error, set_saved_chat_thread_load_error] = useState<string>("");
 
+  // What Save and Export keep: the messages that were sent (only "Not sent" questions: nothing to keep).
+  const chat_sent = useMemo(() => run_chat_sent_messages(chat_messages), [chat_messages]);
   const chat_fingerprint = useMemo(() => {
-    if (!chat_messages.length) return "";
+    if (!chat_sent.length) return "";
     try {
-      return JSON.stringify(chat_messages.map((m) => ({ role: m.role, content: m.content, ts: m.ts })));
+      return JSON.stringify(chat_sent);
     } catch {
       return "1";
     }
-  }, [chat_messages]);
+  }, [chat_sent]);
 
   const chat_has_unsaved_changes = useMemo(() => {
-    if (!chat_messages.length) return false;
+    if (!chat_sent.length) return false;
     if (!chat_thread_last_saved_fingerprint) return true;
     return chat_fingerprint !== chat_thread_last_saved_fingerprint;
-  }, [chat_fingerprint, chat_messages.length, chat_thread_last_saved_fingerprint]);
+  }, [chat_fingerprint, chat_sent.length, chat_thread_last_saved_fingerprint]);
 
   const saved_chat_thread_options: AfSelectOption[] = useMemo(() => {
     return saved_chat_threads.map((t) => {
@@ -785,6 +796,22 @@ export function App(): React.ReactElement {
     const uid = String(connection_status?.gateway?.principal?.user_id || "").trim();
     snapshot_principal_ref.current = uid || (gateway_connected && settings.gateway_auth_mode === "direct" ? "direct" : "");
   }, [connection_status, gateway_connected, settings.gateway_auth_mode]);
+  const account_principal = String(connection_status?.gateway?.principal?.user_id || "").trim() || (gateway_connected && settings.gateway_auth_mode === "direct" ? "direct" : "");
+  // The chats' earlier errors: ONE choice, per account (the same principal) in this browser.
+  const show_errors = use_show_errors(show_errors_scope(settings.gateway_url, account_principal));
+  /** A message the Automations page could not send after the person left it (`LostSendNote`). */
+  const [automation_lost_sends, set_automation_lost_sends] = useState<LostSend[]>([]);
+  // Messages kept for the person who wrote them: dropped when ANOTHER account signs in (a reconnect
+  // passes through no principal and keeps them).
+  const kept_account = useRef("");
+  const account_key = account_principal ? JSON.stringify([settings.gateway_url, account_principal]) : "";
+  useEffect(() => {
+    if (kept_words_dropped(kept_account.current, account_key)) {
+      left_chat_ref.current.clear();
+      set_automation_lost_sends([]);
+    }
+    if (account_key) kept_account.current = account_key;
+  }, [account_key]);
   const [error_text, set_error_text] = useState<string>("");
 
   const [observe_search, set_observe_search] = useState("");
@@ -2059,16 +2086,13 @@ export function App(): React.ReactElement {
     for (let i = chat_messages.length - 1; i >= 0; i -= 1) {
       const m = chat_messages[i];
       if (m.role !== "assistant") continue;
-      return m.local_error ? null : { key: String(m.id || m.ts || ""), text: String(m.content || "") };
+      return { key: String(m.id || m.ts || ""), text: String(m.content || "") };
     }
     return null;
   }, [chat_messages]);
-  // A failed ask (its answer is a local error) is "ended": it disarms, so a saved thread loaded
-  // later is never taken for its reply.
-  const chat_last_failed = (() => {
-    for (let i = chat_messages.length - 1; i >= 0; i -= 1) if (chat_messages[i].role === "assistant") return Boolean(chat_messages[i].local_error);
-    return false;
-  })();
+  // A failed ask (its question is "Not sent") is "ended": it disarms, so an earlier answer or a
+  // saved thread loaded later is never taken for its reply.
+  const chat_last_failed = Boolean(chat_messages[chat_messages.length - 1]?.unsent);
   use_read_aloud(
     chat_voice,
     voice_prefs.read_aloud === true,
@@ -3128,7 +3152,6 @@ export function App(): React.ReactElement {
     set_chat_messages([]);
     set_chat_replay_history(null);
     set_chat_input("");
-    set_chat_error("");
 	    set_chat_sending(false);
 	    set_chat_thread_saving(false);
 	    set_chat_thread_save_error("");
@@ -3143,10 +3166,20 @@ export function App(): React.ReactElement {
 	  }
 
   useEffect(() => {
-    set_chat_messages([]);
+    // The run left keeps its questions not sent; the run opened gets back what it kept ("Not sent"
+    // with Retry, or a reply that arrived meanwhile).
+    const rid = run_id.trim();
+    const was = chat_run_ref.current;
+    if (was && was !== rid) {
+      const stashed = run_chat_stash(left_chat_ref.current.get(was) ?? [], chat_rows_ref.current);
+      if (stashed.length) left_chat_ref.current.set(was, stashed);
+    }
+    chat_run_ref.current = rid;
+    const left = left_chat_ref.current.get(rid);
+    left_chat_ref.current.delete(rid);
+    set_chat_messages(left ?? []);
     set_chat_replay_history(null);
     set_chat_input("");
-    set_chat_error("");
 	    set_chat_sending(false);
 	    set_chat_thread_saving(false);
 	    set_chat_thread_save_error("");
@@ -3401,58 +3434,69 @@ export function App(): React.ReactElement {
     }
   }
 
-  async function send_chat_message(): Promise<void> {
-    const rid = run_id.trim();
-    if (!rid) {
-      set_chat_error("Select a run first.");
-      return;
-    }
-    if (!gateway_connected) {
-      set_chat_error("Connect to the gateway first.");
-      return;
-    }
-    const q = chat_input.trim();
-    if (!q) return;
-    if (chat_sending) return;
-    if (chat_voice.voice_ptt_busy) {
-      set_chat_voice_error("Wait for transcription to finish.");
-      return;
-    }
-
-    set_chat_error("");
-    set_chat_voice_error("");
+  /** Asks the gateway about the run with the whole chat (ADR-0026: it applies the one history
+   * window and says what it replayed). A refusal keeps the question in its place, "Not sent" with
+   * the gateway's own reason (panel-chat's unsent state); Retry asks it again. */
+  async function ask_run_chat(rid: string, question: RunChatRow): Promise<void> {
+    const asking = run_chat_asking(chat_messages, question);
+    set_chat_messages(asking.rows);
     set_chat_sending(true);
-    const user_id = `local:${random_id()}`;
-    const user_msg = { id: user_id, role: "user" as const, content: q, ts: now_iso() };
-    set_chat_messages((prev) => [...prev, user_msg]);
-    set_chat_input("");
-
     try {
-      // The whole chat (ADR-0026): the gateway applies the one history window and says what it replayed.
-      const history = run_chat_history(chat_messages, user_msg);
       const provider = settings.maintenance_ai_provider.trim();
       const model = settings.maintenance_ai_model.trim();
       const res = await gateway.run_chat(rid, {
         provider: provider || undefined,
         model: model || undefined,
         include_subruns: true,
-        messages: history,
+        messages: asking.history,
       });
       const answer = String(res?.answer || "").trim() || "(empty response)";
       const ts = String(res?.generated_at || "").trim() || now_iso();
       set_chat_replay_history(res?.history ?? null);
-
-      set_chat_messages((prev) => {
-        return [...prev, { id: `local:${random_id()}`, role: "assistant" as const, content: answer, ts }];
-      });
+      const reply: RunChatRow = { id: `local:${random_id()}`, role: "assistant", content: answer, ts };
+      // On this run: in the chat (even after a round trip through another run); else kept for it.
+      if (chat_run_ref.current === rid) set_chat_messages((prev) => run_chat_answered(prev, question, reply));
+      else left_chat_ref.current.set(rid, run_chat_answered(left_chat_ref.current.get(rid) ?? [], question, reply));
     } catch (e: any) {
-      // The gateway's own reason, in the thread and under the composer.
       const reason = ask_error_text(e);
-      set_chat_error(reason);
-      set_chat_messages((prev) => [...prev, { id: `local:${random_id()}`, role: "assistant" as const, content: `(error: ${reason})`, ts: now_iso(), local_error: true }]);
+      if (chat_run_ref.current === rid) set_chat_messages((prev) => run_chat_refused(prev, question, reason));
+      else left_chat_ref.current.set(rid, run_chat_refused(left_chat_ref.current.get(rid) ?? [], question, reason));
     } finally {
       set_chat_sending(false);
     }
+  }
+
+  async function send_chat_message(): Promise<void> {
+    // Without a run or a connection the composer is disabled and says why.
+    const rid = run_id.trim();
+    const q = chat_input.trim();
+    if (!rid || !gateway_connected || !q || chat_sending) return;
+    if (chat_voice.voice_ptt_busy) {
+      set_chat_voice_error("Wait for transcription to finish.");
+      return;
+    }
+    set_chat_voice_error("");
+    set_chat_input("");
+    await ask_run_chat(rid, { id: `local:${random_id()}`, role: "user", content: q, ts: now_iso() });
+  }
+
+  /** Why Retry waits, in words (panel-chat `unsentDisabled`), or false. */
+  const chat_retry_blocked = chat_sending ? "Wait for the answer." : !gateway_connected ? "Connect to the gateway first." : !run_id.trim() ? "Select a run first." : false;
+
+  /** Retry: the same question, asked once more (it moves to the end of the chat, its answer after it). */
+  function retry_chat_message(m: ChatMessage): void {
+    const row = chat_messages.find((x) => x.id === m.id && x.unsent);
+    if (!row || chat_retry_blocked) return;
+    void ask_run_chat(run_id.trim(), row);
+  }
+
+  /** Edit puts the words back in the composer (after what is typed there, as the kit does); Delete
+   * drops the question. Both leave the focus in the composer. */
+  function drop_unsent_chat_message(m: ChatMessage, edit: boolean): void {
+    set_chat_messages((prev) => prev.filter((x) => x.id !== m.id));
+    const words = String(m.content || "");
+    if (edit) set_chat_input((cur) => run_chat_edit_draft(cur, words));
+    window.setTimeout(() => chat_input_ref.current?.focus(), 0);
   }
 
   function toggle_chat_tts(m: ChatMessage): void {
@@ -3471,11 +3515,11 @@ export function App(): React.ReactElement {
   }
 
   function export_chat_markdown(mode: "copy" | "download"): void {
-    if (!chat_messages.length) return;
+    if (!chat_sent.length) return;
     const rid = run_id.trim();
     const heading = rid ? `Run ${rid}` : "Chat";
     const md = chatToMarkdown(
-      chat_messages.map((m) => ({ role: m.role, content: m.content, ts: m.ts })),
+      chat_sent,
       { heading }
     );
 
@@ -3595,7 +3639,7 @@ export function App(): React.ReactElement {
       set_chat_thread_save_error("Connect to the gateway first.");
       return;
     }
-    if (!chat_messages.length) return;
+    if (!chat_sent.length) return;
     if (chat_thread_saving) return;
 
     set_chat_thread_save_error("");
@@ -3607,12 +3651,12 @@ export function App(): React.ReactElement {
         provider: provider || undefined,
         model: model || undefined,
         include_subruns: true,
-        messages: chat_messages.map((m) => ({ role: m.role, content: m.content, ts: m.ts })),
+        messages: chat_sent,
       });
       const ts = typeof res?.created_at === "string" ? String(res.created_at) : now_iso();
       set_chat_thread_last_saved_at(ts);
       try {
-        const fingerprint = JSON.stringify(chat_messages.map((m) => ({ role: m.role, content: m.content, ts: m.ts })));
+        const fingerprint = JSON.stringify(chat_sent);
         set_chat_thread_last_saved_fingerprint(fingerprint);
       } catch {
         set_chat_thread_last_saved_fingerprint("1");
@@ -3650,7 +3694,7 @@ export function App(): React.ReactElement {
       if (!has_local) return false;
       if (!chat_thread_last_saved_fingerprint) return true;
       try {
-        const fp = JSON.stringify(chat_messages.map((m) => ({ role: m.role, content: m.content, ts: m.ts })));
+        const fp = JSON.stringify(run_chat_sent_messages(chat_messages));
         return fp !== chat_thread_last_saved_fingerprint;
       } catch {
         return true;
@@ -3683,7 +3727,6 @@ export function App(): React.ReactElement {
       set_chat_messages(msgs);
       set_chat_replay_history(null);
       set_chat_input("");
-      set_chat_error("");
       set_chat_thread_save_error("");
       set_chat_thread_last_saved_at(created_at || "");
       try {
@@ -5756,6 +5799,9 @@ export function App(): React.ReactElement {
             h={automations_handlers}
             voice_session_id={start_session_id}
             workspace_request={workspace_request}
+            show_errors={show_errors}
+            lost_sends={automation_lost_sends}
+            set_lost_sends={set_automation_lost_sends}
             host={{
               on_open_run: (rid) => open_run_in_observe(rid),
               ...(open_my_email ? { on_open_my_email: open_my_email } : {}),
@@ -6397,7 +6443,6 @@ export function App(): React.ReactElement {
                               set_chat_messages([]);
                               set_chat_replay_history(null);
                               set_chat_input("");
-                              set_chat_error("");
                               set_chat_thread_save_error("");
                               set_chat_thread_last_saved_at("");
                               set_chat_thread_last_saved_fingerprint("");
@@ -6420,16 +6465,16 @@ export function App(): React.ReactElement {
                         <button
                           className="btn"
                           type="button"
-                          disabled={!chat_messages.length || !run_id.trim() || !gateway_connected || chat_thread_saving || !chat_has_unsaved_changes}
+                          disabled={!chat_sent.length || !run_id.trim() || !gateway_connected || chat_thread_saving || !chat_has_unsaved_changes}
                           onClick={() => void save_current_chat_thread()}
                           title={!chat_has_unsaved_changes ? "No changes since last save" : ""}
                         >
                           {chat_thread_saving ? "Saving…" : !chat_has_unsaved_changes && chat_thread_last_saved_at ? "Saved" : "Save discussion"}
                         </button>
-                        <button className="btn" type="button" disabled={!chat_messages.length} onClick={() => export_chat_markdown("download")}>
+                        <button className="btn" type="button" disabled={!chat_sent.length} onClick={() => export_chat_markdown("download")}>
                           Export Markdown
                         </button>
-                        <button className="btn" type="button" disabled={!chat_messages.length} onClick={() => export_chat_markdown("copy")}>
+                        <button className="btn" type="button" disabled={!chat_sent.length} onClick={() => export_chat_markdown("copy")}>
                           {chat_export_state === "copied"
                             ? "Copied"
                             : chat_export_state === "failed"
@@ -6457,15 +6502,6 @@ export function App(): React.ReactElement {
                       </div>
                     </details>
 
-                    {chat_error ? (
-                      <div className="log_item log_item_danger">
-                        <div className="meta">
-                          <span>error</span>
-                          <span className="mono">{now_iso()}</span>
-                        </div>
-                        <div className="body mono">{chat_error}</div>
-                      </div>
-                    ) : null}
                     {chat_voice_error ? (
                       <div className="log_item log_item_danger">
                         <div className="meta">
@@ -6479,18 +6515,16 @@ export function App(): React.ReactElement {
                     <div className="chat_messages" style={{ marginTop: "10px" }}>
                       <ChatThread
                         messages={chat_messages}
-                        className="log_scroll"
                         after={<RunChatReplayNote history={chat_replay_history} />}
                         afterKey={chat_replay_history ? `${chat_replay_history.replayed_messages}:${chat_replay_history.dropped_messages}` : null}
-                        messageProps={
-                          chat_voice.tts_supported && gateway_connected
-                            ? {
-                                onSpeakToggle: toggle_chat_tts,
-                                getSpeakState: chat_tts_state_for,
-                                jsonCollapseAfterDepth: 4,
-                              }
-                            : { jsonCollapseAfterDepth: 4 }
-                        }
+                        messageProps={{
+                          jsonCollapseAfterDepth: 4,
+                          ...(chat_voice.tts_supported && gateway_connected ? { onSpeakToggle: toggle_chat_tts, getSpeakState: chat_tts_state_for } : {}),
+                          onRetryUnsent: retry_chat_message,
+                          onEditUnsent: (m) => drop_unsent_chat_message(m, true),
+                          onDiscardUnsent: (m) => drop_unsent_chat_message(m, false),
+                          unsentDisabled: chat_retry_blocked,
+                        }}
                         empty={<div className="chat_empty_hint">Ask about this run (why failed, which tools, what happened in subflows).</div>}
                       />
                     </div>
@@ -6505,7 +6539,7 @@ export function App(): React.ReactElement {
                         disabled={!run_id.trim() || !gateway_connected || chat_sending}
                         busy={chat_sending || chat_voice.voice_ptt_busy}
                         busyLabel={chat_voice.voice_ptt_busy ? "Transcribing…" : "Thinking…"}
-                        rows={3}
+                        rows={2}
                         sendButtonClassName="btn primary"
                         trailingActions={
                           <VoiceDictate

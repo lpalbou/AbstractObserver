@@ -158,9 +158,10 @@ Two chats, for two different questions:
   When it had to leave older messages out, a **History** note under the
   answer says so: "Earlier messages not replayed: 49 (~61,234 tokens). The
   model read the newest 12 messages (history window: the most recent 50,000
-  tokens of whole messages)." When a request fails, the chat shows the
-  gateway's reason as an "(error: …)" card; that card is the Observer's, and
-  it is never sent back to the model with the next question.
+  tokens of whole messages)." When a request fails, your question stays in the
+  chat marked **Not sent** with the gateway's reason: **Retry** asks it once
+  more, **Edit** puts it back in the box, **Delete** removes it. A question
+  that was not sent is never sent to the model as history.
 - **Assistant** (the top bar) answers questions about **the Observer
   itself**, from its documentation index. Each conversation is one gateway
   session: only your question is sent, and the gateway replays the earlier

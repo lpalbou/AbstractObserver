@@ -178,7 +178,7 @@ beforeAll(async () => {
   await build({ root: ROOT, configFile: resolve(ROOT, "vite.config.ts"), logLevel: "silent", build: { outDir, emptyOutDir: true, sourcemap: false, write: true } });
   const assets = join(outDir, "assets");
   css = readdirSync(assets).filter((f) => f.endsWith(".css")).map((f) => readFileSync(join(assets, f), "utf8")).join("\n");
-  browser = await chromium.launch();
+  browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined });
 }, 120_000);
 
 afterAll(async () => {

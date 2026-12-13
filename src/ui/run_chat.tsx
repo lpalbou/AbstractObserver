@@ -1,6 +1,6 @@
 import React from "react";
 
-import { ChatMessageCard } from "@abstractframework/panel-chat";
+import { ChatMessageCard, type ChatUnsent } from "@abstractframework/panel-chat";
 
 import type { RunChatHistoryReport } from "../lib/types";
 
@@ -15,17 +15,73 @@ export type { RunChatHistoryReport };
  * `history`; the Observer shows it when older messages were not replayed.
  */
 
+/** One message of the Ask chat. `unsent`: a question the gateway refused, shown by panel-chat as
+ * "Not sent" with the reason and Retry / Edit / Delete; the model never read it. */
+export type RunChatRow = { id: string; role: "user" | "assistant"; content: string; ts: string; unsent?: ChatUnsent };
+
 /**
  * Every message of the chat plus the new question, as the gateway's
- * `messages`. The chat's own error cards (`local_error`: "(error: …)" when a
- * request failed) are the Observer's, never the model's words: they are not
- * sent back as history.
+ * `messages`. A question that was not sent (`unsent`) never reached the
+ * model: it is not sent back as history.
  */
 export function run_chat_history(
-  messages: ReadonlyArray<{ role: string; content: string; local_error?: boolean }>,
+  messages: ReadonlyArray<{ role: string; content: string; unsent?: unknown }>,
   question: { role: string; content: string }
 ): Array<{ role: string; content: string }> {
-  return [...messages.filter((m) => !m.local_error), question].map((m) => ({ role: m.role, content: m.content }));
+  return [...messages.filter((m) => !m.unsent), question].map((m) => ({ role: m.role, content: m.content }));
+}
+
+function sent(row: RunChatRow): RunChatRow {
+  const { unsent: _unsent, ...rest } = row;
+  return rest;
+}
+
+/**
+ * The chat while `question` is asked, and what the model reads: the question goes last (a Retry
+ * moves it there, "Sending…") so its answer follows it; the history is every sent message before it.
+ */
+export function run_chat_asking(rows: readonly RunChatRow[], question: RunChatRow): { rows: RunChatRow[]; history: Array<{ role: string; content: string }> } {
+  const others = rows.filter((m) => m.id !== question.id);
+  const asked = sent(question);
+  return {
+    rows: [...others, question.unsent ? { ...asked, unsent: { reason: question.unsent.reason, sending: true } } : asked],
+    history: run_chat_history(others, asked),
+  };
+}
+
+/**
+ * The gateway answered: the question is sent and the answer follows it. When the chat no longer
+ * holds the question (the person looked at another run and came back before the reply), both come
+ * back at the end: a reply is never dropped.
+ */
+export function run_chat_answered(rows: readonly RunChatRow[], question: RunChatRow, answer: RunChatRow): RunChatRow[] {
+  if (!rows.some((m) => m.id === question.id)) return [...rows, sent(question), answer];
+  return [...rows.map((m) => (m.id === question.id ? sent(m) : m)), answer];
+}
+
+/**
+ * The gateway refused: the question is "Not sent" with the gateway's reason (Retry asks it again),
+ * in its place, or at the end when the chat no longer holds it: a refusal is never silent.
+ */
+export function run_chat_refused(rows: readonly RunChatRow[], question: RunChatRow, reason: string): RunChatRow[] {
+  if (!rows.some((m) => m.id === question.id)) return [...rows, { ...sent(question), unsent: { reason } }];
+  return rows.map((m) => (m.id === question.id ? { ...sent(m), unsent: { reason } } : m));
+}
+
+/** On leaving a run: its questions not sent join what is kept for it (once each), to come back with it. */
+export function run_chat_stash(kept: readonly RunChatRow[], rows: readonly RunChatRow[]): RunChatRow[] {
+  const unsent = rows.filter((m) => m.unsent && !m.unsent.sending);
+  return [...kept.filter((k) => !unsent.some((u) => u.id === k.id)), ...unsent];
+}
+
+/** What a saved or exported discussion holds: the messages that were sent (a question not sent is not one). */
+export function run_chat_sent_messages(rows: readonly RunChatRow[]): Array<{ role: "user" | "assistant"; content: string; ts: string }> {
+  return rows.filter((m) => !m.unsent).map((m) => ({ role: m.role, content: m.content, ts: m.ts }));
+}
+
+/** Edit on a question not sent: its words join the message box after what is typed there (as the kit's Edit). */
+export function run_chat_edit_draft(current: string, words: string): string {
+  return current.trim() ? `${current.trimEnd()}\n${words}` : words;
 }
 
 function count(n: unknown): number {

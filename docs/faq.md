@@ -136,7 +136,8 @@ It sends it (Ask) or the gateway keeps it in the conversation's session
 (Assistant); either way the model reads the newest whole messages up to
 50,000 tokens. When older ones were left out, a **History** note under the
 answer says how many. The Assistant's **New conversation** starts from
-nothing. Error cards ("(error: …)") are never sent to the model. See
+nothing. A question that could not be sent ("Not sent") is never sent to the
+model as history. See
 `getting-started.md` → "Ask about a run, or ask the Assistant".
 
 ## Can the Assistant change files or run commands?

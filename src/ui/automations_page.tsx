@@ -12,7 +12,8 @@ import { LoadingState } from "./loading";
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import {
-  AutomationChat,
+  AutomationView,
+  type AutomationChatProps,
   WorkspaceBrowser,
   renderAutomationText,
   type AutomationPanelWithMarkdownProps,
@@ -24,7 +25,7 @@ import {
   AfModal,
   AfSwitch,
   AutomationGroupFold,
-  AutomationHeaderCard,
+  type AutomationHeaderCardProps,
   type OccurrenceRow,
   AutomationStateLabel as KitAutomationStateLabel,
   CONTROL_ICONS,
@@ -49,6 +50,8 @@ import {
 import { gateway_error, request_words, type GatewayClient, type RunWorkspace } from "../lib/gateway_client";
 import { RunSentLine, type RunAfter } from "./after_the_run";
 import { AutomationDiscussion, type OpenDiscussion } from "./automation_discussion";
+import type { ShowErrors } from "./show_errors";
+import { LostSendNote, drop_lost_send, keep_lost_send, lost_reason, lost_send_key, type LostSend } from "./lost_send";
 import { use_observer_voice, use_voice_prefs } from "./observer_voice";
 import {
   AUTOMATION_WORKSPACES_TITLE,
@@ -72,6 +75,7 @@ import {
   visible_automations,
   is_legacy_summary,
   legacy_row_controls,
+  TalkAttempts,
   type AutomationsController,
   type AutomationsState,
   type LegacyAction,
@@ -607,22 +611,38 @@ export type ObserverWorkspaces = {
  * Edit form at their section; the Workspaces chip opens the chooser in the kit's modal), then
  * panel-chat's `AutomationChat` (each run's task and answer as the shared chat messages; where a
  * result went, from `GET /runs/{id}/after`, as one line under the answer; Context; "Talk about its
- * latest run" opens a discussion of it here). Nothing between them but the page's own notes.
+ * latest run" opens a discussion of it here); the page's own notes under the thread.
  */
 export function ObserverAutomationView(
   props: AutomationPanelWithMarkdownProps & {
     readRunAfter?: (run_id: string) => Promise<RunAfter>;
     readRunContext?: RunContextReader;
     workspaces?: ObserverWorkspaces;
-    /** The page's notes (voice error) and the folder browser, under the header card. */
-    between?: React.ReactNode;
+    /** What needs the person (a message not sent, a speaker that failed): under the thread, in view
+     * even when the header is one row (the view's facts would ride behind Controls). */
+    notes?: React.ReactNode;
     /** Reads the next older page of runs; absent when there is none (the gateway's `next_cursor`). */
     loadEarlier?: () => Promise<void>;
+    /** Earlier failed runs shown (the app's one choice); absent = the kit's own, hidden. */
+    showErrors?: ShowErrors;
+    /** A "Talk about its latest run" that failed after this view was gone. */
+    onTalkLost?: (text: string, reason: string) => void;
+    /** A "Talk about its latest run" that went (a kept copy of the same words is no longer lost). */
+    onTalkWent?: (text: string) => void;
   },
 ): React.ReactElement {
-  const { readRunAfter, readRunContext, workspaces, between, loadEarlier, ...p } = props;
+  const { readRunAfter, readRunContext, workspaces, notes, loadEarlier, showErrors, onTalkLost, onTalkWent, ...p } = props;
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [ws_open, set_ws_open] = useState(false);
   const [earlier, set_earlier] = useState(false);
+  const talks = useRef<TalkAttempts | null>(null);
+  if (!talks.current) talks.current = new TalkAttempts(randomId);
   const summary = use_workspaces_summary(workspaces?.request ?? null, workspaces?.connected === true, workspaces?.value ?? null, workspaces?.refresh_key);
   const label = summary ?? AUTOMATION_WORKSPACES_TITLE;
   const headerChip = workspaces
@@ -638,53 +658,70 @@ export function ObserverAutomationView(
           <RunSentLine run_id={row.run_id} read={readRunAfter} words={(where) => AUTOMATION_EDIT_WORDS.thread.sent_to.replace("{where}", where)} />
         )
     : undefined;
+  // panel-chat's AutomationView: the header card above, the runs below as the one scroll surface
+  // keeping most of the height (a one-row header with Controls when the full card would not leave
+  // them that); the page's notes under the thread, always in view.
+  const header: AutomationHeaderCardProps = {
+    summary: p.summary,
+    ...(p.definition ? { definition: p.definition } : {}),
+    occurrences: p.occurrences,
+    triggerSources: p.triggerSources,
+    busy: p.busy,
+    ...(p.error ? { error: p.error } : {}),
+    onRevise: p.onRevise,
+    onCommand: p.onCommand,
+    ...(p.workflowPickerOptions ? { workflowPickerOptions: p.workflowPickerOptions } : {}),
+    ...(p.modelPickerOptions ? { modelPickerOptions: p.modelPickerOptions } : {}),
+    ...(p.toolCatalog ? { toolCatalog: p.toolCatalog } : {}),
+    emailStatus: p.emailStatus,
+    ...(p.onOpenMyEmail ? { onOpenMyEmail: p.onOpenMyEmail } : {}),
+    previewSchedule: p.previewSchedule,
+    triggerConnections: p.triggerConnections,
+    mailboxes: p.mailboxes,
+    ...(p.workflowName ? { workflowName: p.workflowName } : {}),
+    ...(headerChip ? { headerChip } : {}),
+    ...(p.onOpenWorkspace ? { onOpenWorkspace: p.onOpenWorkspace } : {}),
+    ...(p.editOpen !== undefined ? { editOpen: p.editOpen, onEditOpenChange: p.onEditOpenChange } : {}),
+    renderText: renderAutomationText,
+  };
+  const chat: AutomationChatProps = {
+    summary: p.summary,
+    occurrences: p.occurrences,
+    ...(loadEarlier
+      ? {
+          onLoadEarlier: () => {
+            set_earlier(true);
+            void loadEarlier().finally(() => set_earlier(false));
+          },
+          loadingEarlier: earlier,
+        }
+      : {}),
+    ...(p.fetchGateway ? { fetchGateway: p.fetchGateway } : {}),
+    ...(p.messageProps ? { messageProps: p.messageProps } : {}),
+    onTalk: async (text, index) => {
+      // A Retry forks the run the words were written for, with the first attempt's request id.
+      const a = talks.current!.attempt(p.summary.automation_id, index, text);
+      try {
+        const r = await p.onDiscuss(a.index, text, { request_id: a.request_id });
+        talks.current!.done(a.key);
+        onTalkWent?.(text);
+        return r;
+      } catch (e) {
+        if (!mounted.current) onTalkLost?.(text, lost_reason(e));
+        throw e;
+      }
+    },
+    ...(readRunContext ? { readRunContext } : {}),
+    ...(renderSent ? { renderSent } : {}),
+    onAnswerWait: (run_id, wait_key, payload) => p.onAnswerWait(run_id, wait_key, payload as Record<string, any>),
+    onSeen: p.onSeen,
+    ...(showErrors ? { showErrors: showErrors.show, onShowErrorsChange: showErrors.on_change } : {}),
+    ...(p.nowMs !== undefined ? { nowMs: p.nowMs } : {}),
+    ...(notes ? { footer: notes } : {}),
+  };
   return (
     <>
-      <AutomationHeaderCard
-        summary={p.summary}
-        {...(p.definition ? { definition: p.definition } : {})}
-        occurrences={p.occurrences}
-        triggerSources={p.triggerSources}
-        busy={p.busy}
-        {...(p.error ? { error: p.error } : {})}
-        onRevise={p.onRevise}
-        onCommand={p.onCommand}
-        {...(p.workflowPickerOptions ? { workflowPickerOptions: p.workflowPickerOptions } : {})}
-        {...(p.modelPickerOptions ? { modelPickerOptions: p.modelPickerOptions } : {})}
-        {...(p.toolCatalog ? { toolCatalog: p.toolCatalog } : {})}
-        emailStatus={p.emailStatus}
-        {...(p.onOpenMyEmail ? { onOpenMyEmail: p.onOpenMyEmail } : {})}
-        previewSchedule={p.previewSchedule}
-        triggerConnections={p.triggerConnections}
-        mailboxes={p.mailboxes}
-        {...(p.workflowName ? { workflowName: p.workflowName } : {})}
-        {...(headerChip ? { headerChip } : {})}
-        {...(p.onOpenWorkspace ? { onOpenWorkspace: p.onOpenWorkspace } : {})}
-        {...(p.editOpen !== undefined ? { editOpen: p.editOpen, onEditOpenChange: p.onEditOpenChange } : {})}
-        renderText={renderAutomationText}
-      />
-      {between}
-      <AutomationChat
-        summary={p.summary}
-        occurrences={p.occurrences}
-        {...(loadEarlier
-          ? {
-              onLoadEarlier: () => {
-                set_earlier(true);
-                void loadEarlier().finally(() => set_earlier(false));
-              },
-              loadingEarlier: earlier,
-            }
-          : {})}
-        {...(p.fetchGateway ? { fetchGateway: p.fetchGateway } : {})}
-        {...(p.messageProps ? { messageProps: p.messageProps } : {})}
-        onTalk={(text, index) => p.onDiscuss(index, text)}
-        {...(readRunContext ? { readRunContext } : {})}
-        {...(renderSent ? { renderSent } : {})}
-        onAnswerWait={(run_id, wait_key, payload) => p.onAnswerWait(run_id, wait_key, payload as Record<string, any>)}
-        onSeen={p.onSeen}
-        {...(p.nowMs !== undefined ? { nowMs: p.nowMs } : {})}
-      />
+      <AutomationView header={header} chat={chat} />
       {workspaces ? (
         <AfModal open={ws_open} onClose={() => set_ws_open(false)} size="narrow" title={AUTOMATION_WORKSPACES_TITLE} className="auto_workspaces_dialog">
           {workspaces.chooser}
@@ -694,9 +731,7 @@ export function ObserverAutomationView(
   );
 }
 
-/** The detail half: the kit panel, or the legacy explanation. Hook-free.
- * `browser` (a folder browser the host opened through the panel's
- * `onOpenWorkspace`) shows above the panel. */
+/** The detail half: the kit panel, or the legacy explanation. Hook-free. */
 export function AutomationDetailView(props: {
   workflowPickerOptions?: AutomationWorkflowPickerOptions;
   /** The gateway's tool catalog (`normalizeToolCatalog` of discovery/tools): the Edit form offers
@@ -705,12 +740,16 @@ export function AutomationDetailView(props: {
   ctl: AutomationsController;
   host: PanelHostHandlers;
   h: AutomationsHandlers;
-  browser?: React.ReactNode;
-  /** A line above the panel (the page's voice error). */
+  /** What needs the person (a message not sent, the voice error): under the thread. */
   notice?: React.ReactNode;
   edit?: PanelEdit;
   /** The automation's Workspaces: its one line, and the chooser while its Edit form is open. Absent = neither. */
   workspaces?: { request: WorkspaceRequest; connected: boolean; revisions: WorkspaceRevisions };
+  /** Earlier failed runs shown (the app's one choice); absent = the kit's own, hidden. */
+  show_errors?: ShowErrors;
+  /** A "Talk about its latest run" that failed after the view was gone. */
+  on_talk_lost?: (automation_id: string, automation_title: string, text: string, reason: string) => void;
+  on_talk_went?: (automation_id: string, text: string) => void;
 }): React.ReactElement {
   const d = props.ctl.state.detail;
   if (!d && props.ctl.state.selected_id) {
@@ -780,8 +819,7 @@ export function AutomationDetailView(props: {
           ),
         }
       : undefined;
-  // The header card first, the thread second (the page's notes and the folder browser between
-  // them only while they show).
+  // panel-chat's AutomationView: the header card first, the thread second, the page's notes under it.
   return (
     <section className="pane auto_detail auto_detail_chat" data-automation-id={d.automation_id}>
       {p ? (
@@ -794,11 +832,29 @@ export function AutomationDetailView(props: {
           workflowPickerOptions={props.workflowPickerOptions}
           {...(props.toolCatalog ? { toolCatalog: props.toolCatalog } : {})}
           {...(d.next_cursor ? { loadEarlier: () => ctl.load_more() } : {})}
-          between={props.notice || props.browser ? <>{props.notice ?? null}{props.browser ?? null}</> : null}
+          {...(props.show_errors ? { showErrors: props.show_errors } : {})}
+          {...(props.on_talk_lost ? { onTalkLost: (text: string, reason: string) => props.on_talk_lost?.(d.automation_id, d.summary.title, text, reason) } : {})}
+          {...(props.on_talk_went ? { onTalkWent: (text: string) => props.on_talk_went?.(d.automation_id, text) } : {})}
+          {...(props.notice ? { notes: props.notice } : {})}
         />
       ) : null}
     </section>
   );
+}
+
+/** A discussion's first message is remembered per automation AND run: the same words at another run are another fork. */
+export function fork_key(automation_id: string, occurrence_index: number): string {
+  return `${automation_id}#${occurrence_index}`;
+}
+
+/** A fork's session goes to the discussion that asked (`opened`), never to one opened since. */
+export function with_fork_session<D extends { opened: number }>(now: D | null, opened: number, session: DiscussResponse): (D & { session: DiscussResponse }) | D | null {
+  return now && now.opened === opened ? { ...now, session } : now;
+}
+
+/** Whether the discussion that forked (`opened`) is gone: the page left, or closed or replaced since. */
+export function fork_left(opened: number, now: { opened: number } | null, mounted: boolean): boolean {
+  return !mounted || now?.opened !== opened;
 }
 
 /** Where a row action goes: Discuss opens a chat with a fork at the latest
@@ -835,18 +891,51 @@ export function AutomationsPage(props: {
   voice_session_id?: string;
   /** The gateway transport for the Workspaces lines and chooser (the kit's request shape). */
   workspace_request?: WorkspaceRequest;
+  /** Earlier failed runs and errors shown in the chats (the app's one choice, `use_show_errors`). */
+  show_errors?: ShowErrors;
+  /** A message that could not be sent after the person left it, kept by the app across pages. */
+  lost_sends?: readonly LostSend[];
+  set_lost_sends?: React.Dispatch<React.SetStateAction<LostSend[]>>;
 }): React.ReactElement {
   const ctl = props.ctl;
+  const page_mounted = useRef(true);
+  useEffect(() => {
+    page_mounted.current = true;
+    return () => {
+      page_mounted.current = false;
+    };
+  }, []);
   const revisions_ref = useRef<WorkspaceRevisions | null>(null);
   if (!revisions_ref.current) revisions_ref.current = new WorkspaceRevisions();
   const row_ws: RowWorkspaces | undefined = props.workspace_request
     ? { request: props.workspace_request, connected: props.active, definition: (summary) => ctl.definition(summary) }
     : undefined;
   const [list_open, toggle_list] = useListOpen("automations");
+  /** A discussion's first message (the fork): a Retry reuses its request id. */
+  const forks = useRef<TalkAttempts | null>(null);
+  if (!forks.current) forks.current = new TalkAttempts(randomId);
   const [discussion, set_discussion] = useState<(OpenDiscussion & { opened: number }) | null>(null);
-  const open_discussion = (d: OpenDiscussion) => set_discussion((prev) => ({ ...d, opened: (prev?.opened || 0) + 1 }));
+  // Each discussion opened has its own number, never reused (not after Back): a fork answering late
+  // knows whether its discussion is still the one on screen.
+  const discussion_seq = useRef(0);
+  const open_discussion = (d: OpenDiscussion) => set_discussion({ ...d, opened: ++discussion_seq.current });
+  const discussion_ref = useRef(discussion);
+  discussion_ref.current = discussion;
+  // One note per message (`keep_lost_send`); gone once opened, dismissed, or the same words went.
+  const lost = props.lost_sends ?? [];
+  const keep_lost = (l: LostSend) => props.set_lost_sends?.((list) => keep_lost_send(list, l));
+  const drop_lost = (key: string) => props.set_lost_sends?.((list) => drop_lost_send(list, key));
+  const open_lost = (l: LostSend) => {
+    set_files_run("");
+    props.h.on_select(l.automation_id);
+    // A discussion reopens with the words in its box; a talk's note stays (the chat's box is the kit's).
+    if (l.occurrence_index === null) return;
+    drop_lost(lost_send_key(l));
+    open_discussion({ automation_id: l.automation_id, automation_title: l.automation_title, occurrence_index: l.occurrence_index, initial_draft: l.text });
+  };
   /** The run whose folder is open (the automation's own id = its folder), or "". */
   const [files_run, set_files_run] = useState("");
+  const files_title = files_run === ctl.state.detail?.automation_id ? "Automation files" : "Run files";
   /** The automation whose Edit form is open, or "". */
   const [edit_id, set_edit_id] = useState("");
   useSyncExternalStore(
@@ -943,10 +1032,25 @@ export function AutomationsPage(props: {
           discussion={discussion}
           connected={props.active}
           voice_session_id={props.voice_session_id || ""}
+          {...(props.show_errors ? { show_errors: props.show_errors } : {})}
           on_fork={async (automation_id, index, prompt) => {
-            const r = await ctl.discuss(automation_id, index, prompt);
+            // Keyed by the run too: the same words at another run are another fork.
+            const a = forks.current!.attempt(fork_key(automation_id, index), index, prompt);
+            const opened = discussion.opened;
+            let r: DiscussResponse;
+            try {
+              r = await ctl.discuss(automation_id, a.index, prompt, a.request_id);
+            } catch (e) {
+              // The discussion was closed (or the page left) meanwhile: its "Not sent" is gone with it.
+              if (fork_left(opened, discussion_ref.current, page_mounted.current))
+                keep_lost({ automation_id, automation_title: discussion.automation_title, occurrence_index: index, text: prompt, reason: lost_reason(e) });
+              throw e;
+            }
+            forks.current!.done(a.key);
+            drop_lost(lost_send_key({ automation_id, occurrence_index: index, text: prompt }));
             props.host.on_open_session(r, discussion_notice(index, r), index);
-            set_discussion((prev) => (prev ? { ...prev, session: r } : prev));
+            // Only the discussion that asked gets the session (never one opened since).
+            set_discussion((prev) => with_fork_session(prev, opened, r));
             return r;
           }}
           on_close={() => set_discussion(null)}
@@ -958,30 +1062,41 @@ export function AutomationsPage(props: {
           ctl={ctl}
           host={host}
           h={h}
+          {...(props.show_errors ? { show_errors: props.show_errors } : {})}
           edit={{
             open: !!detail && edit_id === detail.automation_id,
             on_change: (open) => set_edit_id(open && detail ? detail.automation_id : ""),
           }}
           workspaces={props.workspace_request ? { request: props.workspace_request, connected: props.active, revisions: revisions_ref.current } : undefined}
+          {...(props.set_lost_sends
+            ? {
+                on_talk_lost: (automation_id: string, automation_title: string, text: string, reason: string) => keep_lost({ automation_id, automation_title, occurrence_index: null, text, reason }),
+                on_talk_went: (automation_id: string, text: string) => drop_lost(lost_send_key({ automation_id, occurrence_index: null, text })),
+              }
+            : {})}
           notice={
-            voice_error ? (
-              <div className="observe_context_card error" role="alert" data-voice-error="true">
-                {voice_error}
-              </div>
-            ) : undefined
-          }
-          browser={
-            files_run ? (
-              <WorkspaceBrowser
-                fetchGateway={props.gateway.fetch_gateway}
-                runId={files_run}
-                title={files_run === detail?.automation_id ? "Automation files" : "Run files"}
-                onClose={() => set_files_run("")}
-              />
+            voice_error || lost.length ? (
+              <>
+                {lost.map((l) => (
+                  <LostSendNote key={lost_send_key(l)} lost={l} on_open={() => open_lost(l)} on_dismiss={() => drop_lost(lost_send_key(l))} />
+                ))}
+                {voice_error ? (
+                  <div className="observe_context_card error" role="alert" data-voice-error="true">
+                    {voice_error}
+                  </div>
+                ) : null}
+              </>
             ) : undefined
           }
         />
       )}
+      {/* A folder opens in a dialog: in the view's header it would make the header too tall and the
+          view would fold it behind Controls (AbstractCode's folder pane does the same). */}
+      {files_run && !discussion ? (
+        <AfModal open size="wide" className="auto_files_dialog" title={files_title} onClose={() => set_files_run("")}>
+          <WorkspaceBrowser fetchGateway={props.gateway.fetch_gateway} runId={files_run} title={files_title} />
+        </AfModal>
+      ) : null}
     </div>
   );
 }

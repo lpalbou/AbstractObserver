@@ -29,7 +29,7 @@ describe("ClampText's '…' control in a browser", () => {
     const outputs = (Array.isArray(out) ? out : [out]).flatMap((o: any) => o.output || []);
     bundle = outputs.find((o: any) => o.type === "chunk").code;
     css = outputs.filter((o: any) => o.type === "asset" && String(o.fileName).endsWith(".css")).map((o: any) => String(o.source)).join("\n");
-    browser = await chromium.launch();
+    browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined });
   }, 180_000);
   afterAll(async () => {
     await browser?.close();

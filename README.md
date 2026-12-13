@@ -12,6 +12,12 @@ What it does (implemented in `src/ui/app.tsx` + `src/lib/gateway_client.ts`):
 
 ## What's new
 
+0.15.0 makes every chat behave the same as in AbstractCode and AbstractAssistant: earlier failed
+runs and errors are hidden behind one line with **Show**, two round buttons appear while you scroll
+(beginning, latest), and a question that could not be sent stays in the chat as **Not sent** with
+**Retry**. An automation's runs keep most of the page; on a short window its header is one row with
+**Controls**.
+
 0.14.1 keeps the Automations page live when the gateway is slow to answer: a capability read that
 times out is retried, so the page never stays frozen on an earlier state, and "Sign in to a gateway
 to use automations." appears only when you are signed out.
