@@ -13,7 +13,7 @@
  *   The gateway re-stamps each turn (own writable workspace, the
  *   automation's folder read-only, strict history).
  */
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { readAloudPhase } from "@abstractframework/panel-chat";
 
 import {
@@ -26,11 +26,12 @@ import {
   workflowSourceLabel,
   type WorkflowTransport,
 } from "@abstractframework/panel-chat";
-import { Icon, gatewayApiPath, type DiscussResponse } from "@abstractframework/ui-kit";
+import { Icon, gatewayApiPath, randomId, type DiscussResponse } from "@abstractframework/ui-kit";
 
 import type { GatewayClient } from "../lib/gateway_client";
 import { VoiceDictate, use_observer_voice, use_read_aloud, use_voice_defaults, use_voice_prefs } from "./observer_voice";
-import type { ShowErrors } from "./show_errors";
+import { discussion_identity, unsent_left_behind, type ShowErrors, type UnsentList } from "./chat_state";
+import type { ChatUnsentCopy } from "@abstractframework/panel-chat";
 
 export const OBSERVER_CLIENT_ID = "abstractobserver";
 
@@ -77,13 +78,18 @@ export function AutomationDiscussion(props: {
   gateway: GatewayClient;
   discussion: OpenDiscussion;
   /** Forks the automation (the page controller's `discuss`). */
-  on_fork(automation_id: string, occurrence_index: number, prompt: string): Promise<DiscussResponse>;
+  /** Forks the run; `identity` is this discussion's (its first message's attempt and its "Not sent"). */
+  on_fork(automation_id: string, occurrence_index: number, prompt: string, identity: string): Promise<DiscussResponse>;
+  /** Leaving a discussion that never started: its messages not sent (they cannot come back with it). */
+  on_left_unsent?(copies: ChatUnsentCopy[]): void;
   on_close(): void;
   connected: boolean;
   /** The session whose media run holds dictation until the discussion's own session exists. */
   voice_session_id?: string;
   /** Earlier errors shown (the app's one choice); absent = the kit's own, hidden. */
   show_errors?: ShowErrors;
+  /** The app's list of messages not sent: a message not sent here survives closing the discussion. */
+  unsent?: UnsentList;
 }): React.ReactElement {
   const { gateway, discussion } = props;
   const transport = useMemo(() => observer_workflow_transport(gateway), [gateway]);
@@ -93,6 +99,18 @@ export function AutomationDiscussion(props: {
   const [files, set_files] = useState<"" | "own" | "mounted">("");
   const { controller, snapshot } = useWorkflowSession({ transport, runId: run_id, enabled: props.connected, clientId: OBSERVER_CLIENT_ID });
   const session = discussion.session;
+  // Its identity for the kit: the session it was opened on, or a draft id of its own that it keeps
+  // after its first message forks the run (its "Not sent" messages stay with it).
+  const [identity] = useState(() => discussion_identity(discussion.session?.session_id, randomId()));
+  const left = useRef({ started: Boolean(session), unsent: props.unsent, on_left: props.on_left_unsent });
+  left.current = { started: left.current.started || Boolean(session), unsent: props.unsent, on_left: props.on_left_unsent };
+  useEffect(() => () => {
+    const { started, unsent, on_left } = left.current;
+    const copies = unsent_left_behind(unsent?.initial ?? [], identity, started);
+    if (!copies.length) return;
+    on_left?.(copies);
+    unsent?.on_change([], identity);
+  }, [identity]);
   const running = Boolean(run_id) && !TERMINAL.has(snapshot.status) && snapshot.status !== "idle";
   const pending = workflowPendingInteraction(snapshot);
 
@@ -125,7 +143,7 @@ export function AutomationDiscussion(props: {
     set_starting(true);
     try {
       if (!session) {
-        const r = await props.on_fork(discussion.automation_id, discussion.occurrence_index, prompt);
+        const r = await props.on_fork(discussion.automation_id, discussion.occurrence_index, prompt, identity);
         set_run_id(r.run_id);
       } else {
         const workflow_id = String(snapshot.run?.workflow_id || "");
@@ -177,8 +195,9 @@ export function AutomationDiscussion(props: {
       <WorkflowChat
         header={header}
         // The conversation: the fork's session once it exists, else the draft of a fork at run N.
-        conversationKey={session?.session_id || `fork:${discussion.automation_id}:${discussion.occurrence_index}`}
-        {...(props.show_errors ? { showErrors: props.show_errors.show, onShowErrorsChange: props.show_errors.on_change } : {})}
+        conversationKey={identity}
+        {...(props.show_errors ?? {})}
+        {...(props.unsent ? { initialUnsent: props.unsent.initial, onUnsentChange: props.unsent.on_change } : {})}
         messages={snapshot.messages}
         draft={draft}
         onDraftChange={set_draft}

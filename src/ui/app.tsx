@@ -9,7 +9,9 @@ import {
   chatToMarkdown,
   copyText,
   downloadTextFile,
+  useStoredShowErrors,
   type ChatMessage,
+  type ChatUnsentCopy,
 } from "@abstractframework/panel-chat";
 import {
   automationToolSelection,
@@ -45,7 +47,6 @@ import {
 import { kit_tool_call, kit_tool_calls } from "./tool_call_words";
 import { AppAssistantDrawer } from "./app_assistant";
 import { use_nav_drawer } from "./nav_drawer";
-import { show_errors_scope, use_show_errors } from "./show_errors";
 import { kept_words_dropped, type LostSend } from "./lost_send";
 import { RunChatReplayNote, run_chat_answered, run_chat_asking, run_chat_edit_draft, run_chat_refused, run_chat_sent_messages, run_chat_stash, type RunChatHistoryReport, type RunChatRow } from "./run_chat";
 import { REVEAL_PATH, run_hash, run_id_from_location, run_link_missing_message } from "../lib/app_paths";
@@ -797,8 +798,13 @@ export function App(): React.ReactElement {
     snapshot_principal_ref.current = uid || (gateway_connected && settings.gateway_auth_mode === "direct" ? "direct" : "");
   }, [connection_status, gateway_connected, settings.gateway_auth_mode]);
   const account_principal = String(connection_status?.gateway?.principal?.user_id || "").trim() || (gateway_connected && settings.gateway_auth_mode === "direct" ? "direct" : "");
-  // The chats' earlier errors: ONE choice, per account (the same principal) in this browser.
-  const show_errors = use_show_errors(show_errors_scope(settings.gateway_url, account_principal));
+  // The chats' earlier errors: ONE choice, per account (the same principal) in this browser, under the
+  // storage key this app always used (panel-chat `useStoredShowErrors`).
+  const show_errors = useStoredShowErrors(account_principal ? `abstractobserver_show_errors:${JSON.stringify([String(settings.gateway_url || "").trim(), account_principal])}` : "");
+  // Messages not sent in the automation chats and discussions (panel-chat `onUnsentChange` replaces one
+  // identity's part; `initialUnsent` brings them back when a chat mounts again).
+  const [chats_unsent, set_chats_unsent] = useState<ChatUnsentCopy[]>([]);
+  const on_chats_unsent = useCallback((list: ChatUnsentCopy[], conversation: string) => set_chats_unsent((all) => [...all.filter((c) => c.conversation !== conversation), ...list]), []);
   /** A message the Automations page could not send after the person left it (`LostSendNote`). */
   const [automation_lost_sends, set_automation_lost_sends] = useState<LostSend[]>([]);
   // Messages kept for the person who wrote them: dropped when ANOTHER account signs in (a reconnect
@@ -809,6 +815,7 @@ export function App(): React.ReactElement {
     if (kept_words_dropped(kept_account.current, account_key)) {
       left_chat_ref.current.clear();
       set_automation_lost_sends([]);
+      set_chats_unsent([]);
     }
     if (account_key) kept_account.current = account_key;
   }, [account_key]);
@@ -1859,6 +1866,11 @@ export function App(): React.ReactElement {
     automations_cap_chain_ref.current += 1;
     set_automations_cap(null);
     if (!opts?.keep_session) {
+      // Signing out drops what was kept for the person (messages not sent, kept questions).
+      set_chats_unsent([]);
+      set_automation_lost_sends([]);
+      left_chat_ref.current.clear();
+      kept_account.current = "";
       // Sign out THROUGH the hook's machine (uic c1327: signOut() = server
       // DELETE + fresh probe, so phase/auto-open react to the real state —
       // replaces the old fire-and-forget DELETE + delayed refresh poke).
@@ -5789,6 +5801,9 @@ export function App(): React.ReactElement {
 
         {page === "automations" ? (
           <AutomationsPage
+            // One page per account (a reconnect keeps it; signing out or another account mounts a new
+            // one): an open discussion never carries a previous account's messages.
+            key={account_key || kept_account.current || "signed-out"}
             workflowPickerOptions={{ interfaceId: null, defaultInterface: CODE_AGENT_INTERFACE, workflows: executable_workflows, entryDetail: flow_entry_detail, request: (path, init) => gateway.get_gateway_json(path, init.signal) }}
             {...(discovered_tool_catalog ? { toolCatalog: discovered_tool_catalog } : {})}
             ctl={automations_ctl}
@@ -5800,6 +5815,7 @@ export function App(): React.ReactElement {
             voice_session_id={start_session_id}
             workspace_request={workspace_request}
             show_errors={show_errors}
+            unsent={{ initial: chats_unsent, on_change: on_chats_unsent }}
             lost_sends={automation_lost_sends}
             set_lost_sends={set_automation_lost_sends}
             host={{

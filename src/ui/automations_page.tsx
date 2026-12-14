@@ -13,7 +13,9 @@ import React, { useEffect, useRef, useState, useSyncExternalStore } from "react"
 
 import {
   AutomationView,
+  ChatSendAttempts,
   type AutomationChatProps,
+  type ChatUnsentCopy,
   WorkspaceBrowser,
   renderAutomationText,
   type AutomationPanelWithMarkdownProps,
@@ -50,7 +52,7 @@ import {
 import { gateway_error, request_words, type GatewayClient, type RunWorkspace } from "../lib/gateway_client";
 import { RunSentLine, type RunAfter } from "./after_the_run";
 import { AutomationDiscussion, type OpenDiscussion } from "./automation_discussion";
-import type { ShowErrors } from "./show_errors";
+import { kept_attempt, list_holds, type ShowErrors, type UnsentList } from "./chat_state";
 import { LostSendNote, drop_lost_send, keep_lost_send, lost_reason, lost_send_key, type LostSend } from "./lost_send";
 import { use_observer_voice, use_voice_prefs } from "./observer_voice";
 import {
@@ -75,7 +77,6 @@ import {
   visible_automations,
   is_legacy_summary,
   legacy_row_controls,
-  TalkAttempts,
   type AutomationsController,
   type AutomationsState,
   type LegacyAction,
@@ -625,13 +626,15 @@ export function ObserverAutomationView(
     loadEarlier?: () => Promise<void>;
     /** Earlier failed runs shown (the app's one choice); absent = the kit's own, hidden. */
     showErrors?: ShowErrors;
+    /** The app's list of messages not sent: a talk not sent survives leaving this view. */
+    unsent?: UnsentList;
     /** A "Talk about its latest run" that failed after this view was gone. */
     onTalkLost?: (text: string, reason: string) => void;
     /** A "Talk about its latest run" that went (a kept copy of the same words is no longer lost). */
     onTalkWent?: (text: string) => void;
   },
 ): React.ReactElement {
-  const { readRunAfter, readRunContext, workspaces, notes, loadEarlier, showErrors, onTalkLost, onTalkWent, ...p } = props;
+  const { readRunAfter, readRunContext, workspaces, notes, loadEarlier, showErrors, unsent, onTalkLost, onTalkWent, ...p } = props;
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -641,8 +644,13 @@ export function ObserverAutomationView(
   }, []);
   const [ws_open, set_ws_open] = useState(false);
   const [earlier, set_earlier] = useState(false);
-  const talks = useRef<TalkAttempts | null>(null);
-  if (!talks.current) talks.current = new TalkAttempts(randomId);
+  // "Talk about its latest run": one request id per message and the run it was written for (a Retry is
+  // the same request at the same run); let go once the message leaves the unsent list.
+  const talks = useRef<ChatSendAttempts<number> | null>(null);
+  if (!talks.current) talks.current = new ChatSendAttempts<number>(randomId);
+  const talking = useRef(new Set<string>());
+  const unsent_now = useRef(unsent?.initial ?? []);
+  unsent_now.current = unsent?.initial ?? [];
   const summary = use_workspaces_summary(workspaces?.request ?? null, workspaces?.connected === true, workspaces?.value ?? null, workspaces?.refresh_key);
   const label = summary ?? AUTOMATION_WORKSPACES_TITLE;
   const headerChip = workspaces
@@ -700,22 +708,35 @@ export function ObserverAutomationView(
     ...(p.messageProps ? { messageProps: p.messageProps } : {}),
     onTalk: async (text, index) => {
       // A Retry forks the run the words were written for, with the first attempt's request id.
-      const a = talks.current!.attempt(p.summary.automation_id, index, text);
+      const a = talks.current!.attempt(p.summary.automation_id, text, index);
+      talking.current.add(a.key);
       try {
-        const r = await p.onDiscuss(a.index, text, { request_id: a.request_id });
+        const r = await p.onDiscuss(a.data, text, { request_id: a.requestId });
         talks.current!.done(a.key);
         onTalkWent?.(text);
         return r;
       } catch (e) {
-        if (!mounted.current) onTalkLost?.(text, lost_reason(e));
+        // Gone from the page and no longer held by the kit (a first message): the page's note keeps it.
+        if (!mounted.current && !list_holds(unsent_now.current, p.summary.automation_id, text)) onTalkLost?.(text, lost_reason(e));
         throw e;
+      } finally {
+        talking.current.delete(a.key);
       }
     },
     ...(readRunContext ? { readRunContext } : {}),
     ...(renderSent ? { renderSent } : {}),
     onAnswerWait: (run_id, wait_key, payload) => p.onAnswerWait(run_id, wait_key, payload as Record<string, any>),
     onSeen: p.onSeen,
-    ...(showErrors ? { showErrors: showErrors.show, onShowErrorsChange: showErrors.on_change } : {}),
+    ...(showErrors ?? {}),
+    ...(unsent
+      ? {
+          initialUnsent: unsent.initial,
+          onUnsentChange: (list: ChatUnsentCopy[], conversation: string) => {
+            unsent.on_change(list, conversation);
+            talks.current!.retain(kept_attempt(conversation, list, talking.current));
+          },
+        }
+      : {}),
     ...(p.nowMs !== undefined ? { nowMs: p.nowMs } : {}),
     ...(notes ? { footer: notes } : {}),
   };
@@ -747,6 +768,8 @@ export function AutomationDetailView(props: {
   workspaces?: { request: WorkspaceRequest; connected: boolean; revisions: WorkspaceRevisions };
   /** Earlier failed runs shown (the app's one choice); absent = the kit's own, hidden. */
   show_errors?: ShowErrors;
+  /** The app's list of messages not sent. */
+  unsent?: UnsentList;
   /** A "Talk about its latest run" that failed after the view was gone. */
   on_talk_lost?: (automation_id: string, automation_title: string, text: string, reason: string) => void;
   on_talk_went?: (automation_id: string, text: string) => void;
@@ -833,6 +856,7 @@ export function AutomationDetailView(props: {
           {...(props.toolCatalog ? { toolCatalog: props.toolCatalog } : {})}
           {...(d.next_cursor ? { loadEarlier: () => ctl.load_more() } : {})}
           {...(props.show_errors ? { showErrors: props.show_errors } : {})}
+          {...(props.unsent ? { unsent: props.unsent } : {})}
           {...(props.on_talk_lost ? { onTalkLost: (text: string, reason: string) => props.on_talk_lost?.(d.automation_id, d.summary.title, text, reason) } : {})}
           {...(props.on_talk_went ? { onTalkWent: (text: string) => props.on_talk_went?.(d.automation_id, text) } : {})}
           {...(props.notice ? { notes: props.notice } : {})}
@@ -840,11 +864,6 @@ export function AutomationDetailView(props: {
       ) : null}
     </section>
   );
-}
-
-/** A discussion's first message is remembered per automation AND run: the same words at another run are another fork. */
-export function fork_key(automation_id: string, occurrence_index: number): string {
-  return `${automation_id}#${occurrence_index}`;
 }
 
 /** A fork's session goes to the discussion that asked (`opened`), never to one opened since. */
@@ -891,8 +910,10 @@ export function AutomationsPage(props: {
   voice_session_id?: string;
   /** The gateway transport for the Workspaces lines and chooser (the kit's request shape). */
   workspace_request?: WorkspaceRequest;
-  /** Earlier failed runs and errors shown in the chats (the app's one choice, `use_show_errors`). */
+  /** Earlier failed runs and errors shown in the chats (the app's one choice, `useStoredShowErrors`). */
   show_errors?: ShowErrors;
+  /** The app's list of messages not sent (kept across pages, dropped at sign-out). */
+  unsent?: UnsentList;
   /** A message that could not be sent after the person left it, kept by the app across pages. */
   lost_sends?: readonly LostSend[];
   set_lost_sends?: React.Dispatch<React.SetStateAction<LostSend[]>>;
@@ -912,8 +933,11 @@ export function AutomationsPage(props: {
     : undefined;
   const [list_open, toggle_list] = useListOpen("automations");
   /** A discussion's first message (the fork): a Retry reuses its request id. */
-  const forks = useRef<TalkAttempts | null>(null);
-  if (!forks.current) forks.current = new TalkAttempts(randomId);
+  const forks = useRef<ChatSendAttempts | null>(null);
+  if (!forks.current) forks.current = new ChatSendAttempts(randomId);
+  const forking = useRef(new Set<string>());
+  const unsent_now = useRef(props.unsent?.initial ?? []);
+  unsent_now.current = props.unsent?.initial ?? [];
   const [discussion, set_discussion] = useState<(OpenDiscussion & { opened: number }) | null>(null);
   // Each discussion opened has its own number, never reused (not after Back): a fork answering late
   // knows whether its discussion is still the one on screen.
@@ -1033,18 +1057,34 @@ export function AutomationsPage(props: {
           connected={props.active}
           voice_session_id={props.voice_session_id || ""}
           {...(props.show_errors ? { show_errors: props.show_errors } : {})}
-          on_fork={async (automation_id, index, prompt) => {
-            // Keyed by the run too: the same words at another run are another fork.
-            const a = forks.current!.attempt(fork_key(automation_id, index), index, prompt);
+          {...(props.unsent
+            ? {
+                unsent: {
+                  initial: props.unsent.initial,
+                  on_change: (list: ChatUnsentCopy[], conversation: string) => {
+                    props.unsent!.on_change(list, conversation);
+                    forks.current!.retain(kept_attempt(conversation, list, forking.current));
+                  },
+                },
+              }
+            : {})}
+          on_fork={async (automation_id, index, prompt, identity) => {
+            // One request id per message of this discussion (its own identity: another draft, or another
+            // run, is another fork).
+            const a = forks.current!.attempt(identity, prompt);
             const opened = discussion.opened;
             let r: DiscussResponse;
+            forking.current.add(a.key);
             try {
-              r = await ctl.discuss(automation_id, a.index, prompt, a.request_id);
+              r = await ctl.discuss(automation_id, index, prompt, a.requestId);
             } catch (e) {
-              // The discussion was closed (or the page left) meanwhile: its "Not sent" is gone with it.
-              if (fork_left(opened, discussion_ref.current, page_mounted.current))
+              // The discussion was closed (or the page left) meanwhile and the kit no longer holds the
+              // words (a first message): the page's note keeps them.
+              if (fork_left(opened, discussion_ref.current, page_mounted.current) && !list_holds(unsent_now.current, identity, prompt))
                 keep_lost({ automation_id, automation_title: discussion.automation_title, occurrence_index: index, text: prompt, reason: lost_reason(e) });
               throw e;
+            } finally {
+              forking.current.delete(a.key);
             }
             forks.current!.done(a.key);
             drop_lost(lost_send_key({ automation_id, occurrence_index: index, text: prompt }));
@@ -1054,6 +1094,9 @@ export function AutomationsPage(props: {
             return r;
           }}
           on_close={() => set_discussion(null)}
+          on_left_unsent={(copies) => {
+            for (const c of copies) keep_lost({ automation_id: discussion.automation_id, automation_title: discussion.automation_title, occurrence_index: discussion.occurrence_index, text: c.text, reason: c.reason });
+          }}
         />
       ) : (
         <AutomationDetailView
@@ -1063,6 +1106,7 @@ export function AutomationsPage(props: {
           host={host}
           h={h}
           {...(props.show_errors ? { show_errors: props.show_errors } : {})}
+          {...(props.unsent ? { unsent: props.unsent } : {})}
           edit={{
             open: !!detail && edit_id === detail.automation_id,
             on_change: (open) => set_edit_id(open && detail ? detail.automation_id : ""),

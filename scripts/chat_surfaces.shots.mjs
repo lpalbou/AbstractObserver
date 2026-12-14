@@ -348,6 +348,29 @@ try {
       // under the thread, in view without opening Controls; (2) the folder dialog opens and closes,
       // focus back where it was; (3) ask on run A, look at run B, back to A: the refusal shows
       // "Not sent" with Retry.
+      // panel-chat 0.9.19: a talk refused while here is still "Not sent" after a trip to another page.
+      await surface(tag, "unsent-survives", async () => {
+        await page.goto(ORIGIN);
+        await page.waitForTimeout(800);
+        await nav(page, "Automations");
+        await page.locator(".auto_row", { hasText: "AI news monitor" }).first().locator(".auto_row_main").click();
+        await page.locator(`${AUTO} textarea`).waitFor({ timeout: 10000 });
+        st.discussFail = true;
+        await send(page, AUTO, "Survives a round trip");
+        const bubble = () => page.locator(`${AUTO} .pc-chat-item--unsent`).filter({ hasText: "Survives a round trip" });
+        await bubble().locator(".pc-chat-unsent__reason").waitFor({ timeout: 10000 });
+        await nav(page, "Observe");
+        await nav(page, "Automations");
+        await page.locator(".auto_row", { hasText: "AI news monitor" }).first().locator(".auto_row_main").click();
+        await page.locator(AUTO_THREAD).waitFor({ timeout: 10000 });
+        await bubble().locator('[data-action="retry-send"]').waitFor({ timeout: 10000 });
+        check(tag, "unsent: a talk not sent is still there after another page, with Retry", (await bubble().count()) === 1);
+        await bubble().scrollIntoViewIfNeeded();
+        await shot(page, tag, "unsent-survives");
+        await bubble().locator('[data-action="discard-unsent"]').click();
+        st.discussFail = false;
+      }, page);
+
       await surface(tag, "review-lost-note", async () => {
         await page.goto(ORIGIN);
         await page.waitForTimeout(800);
