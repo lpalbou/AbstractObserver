@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-14
+
+Built on `@abstractframework/panel-chat` 0.9.19 and `@abstractframework/ui-kit` 0.9.34.
+
+- **A message that could not be sent stays with its chat when you leave it.** In an automation's chat
+  and in a discussion, a "Not sent" message is still there, with Retry, when you come back from a
+  discussion, another page or another automation, until you sign out or another account signs in.
+  Each discussion keeps its own (two drafts of the same run never share). Leaving a discussion where
+  nothing was sent, or a message refused only after you left, is shown by the Automations page once,
+  with your words, **Open it** and **Dismiss**.
+- **Retry on "Talk about its latest run" lets go once the message is gone**: after you delete it, put
+  it back in the box or it goes, the same words later are a new request at the latest run.
+- **On a short pane the message box is one row**, the send button beside the text, so an automation's
+  runs keep more of the height (a phone on its side).
+- The earlier-errors choice and the Retry request ids use the kit's shared helpers
+  (`useStoredShowErrors`, under the same storage key, so your choice carries over; `ChatSendAttempts`).
+
 ## [0.15.0] - 2026-12-14
 
 Built on `@abstractframework/panel-chat` 0.9.18 and `@abstractframework/ui-kit` 0.9.33.

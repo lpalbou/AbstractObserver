@@ -12,6 +12,9 @@ What it does (implemented in `src/ui/app.tsx` + `src/lib/gateway_client.ts`):
 
 ## What's new
 
+0.15.1 keeps a **Not sent** message with its chat when you open another page and come back, and on a
+short window an automation's message box is one row so its runs keep more of the height.
+
 0.15.0 makes every chat behave the same as in AbstractCode and AbstractAssistant: earlier failed
 runs and errors are hidden behind one line with **Show**, two round buttons appear while you scroll
 (beginning, latest), and a question that could not be sent stays in the chat as **Not sent** with

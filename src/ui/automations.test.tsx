@@ -55,7 +55,7 @@ import { LANE_ORDER, board_card, build_board, split_board_rows } from "./mission
 import { extract_tool_calls_from_wait } from "../lib/runtime_extractors";
 import { build_run_tree_sections } from "./run_tree";
 import { build_runtime_activity_views, count_runtime_activity_queues } from "./runtime_activity";
-import type { ShowErrors } from "./show_errors";
+import type { ShowErrors } from "./chat_state";
 
 const NOW = Date.parse("2026-09-27T07:10:00Z");
 const LIST = loadFixture("list");
@@ -435,7 +435,7 @@ describe("Automations page", () => {
     expect(hidden).toContain('class="pc-chat-errors" data-errors="hidden"');
     expect(hidden).toMatch(/1 failed run hidden/);
     expect(run_cards(hidden, failed.run_id).task).toBe("");
-    const html = detail_html({ show: true, on_change: () => undefined });
+    const html = detail_html({ showErrors: true, onShowErrorsChange: () => undefined });
     expect(html).toContain('class="pc-chat-errors" data-errors="shown"');
     // Every run's task is a user message of the shared chat, rendered as the chat renders it.
     for (const o of OCC.items) {
